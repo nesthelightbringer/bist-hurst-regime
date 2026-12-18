@@ -30,7 +30,10 @@ def fgn_autocovariance(n: int, hurst: float) -> FloatArray:
         raise ValueError(f"n must be >= 1, got {n}")
     k = np.arange(n, dtype=np.float64)
     h2 = 2.0 * hurst
-    return 0.5 * (np.abs(k + 1.0) ** h2 - 2.0 * (np.abs(k) ** h2) + np.abs(k - 1.0) ** h2)
+    return np.asarray(
+        0.5 * (np.abs(k + 1.0) ** h2 - 2.0 * (np.abs(k) ** h2) + np.abs(k - 1.0) ** h2),
+        dtype=np.float64,
+    )
 
 
 def _cholesky_fgn(n: int, hurst: float, rng: np.random.Generator, n_paths: int) -> FloatArray:
@@ -191,7 +194,7 @@ def generate_ar1(
     total = n + burn_in
     eps = rng.standard_normal((n_paths, total)) * sigma
     out = np.empty((n_paths, total), dtype=np.float64)
-    state = np.zeros(n_paths, dtype=np.float64)
+    state: FloatArray = np.zeros(n_paths, dtype=np.float64)
     for t in range(total):
         state = phi * state + eps[:, t]
         out[:, t] = state
@@ -225,8 +228,8 @@ def generate_garch11_t(
     out = np.empty((n_paths, total), dtype=np.float64)
 
     uncond_var = omega / (1.0 - alpha - beta)
-    var = np.full(n_paths, uncond_var, dtype=np.float64)
-    prev_r2 = np.full(n_paths, uncond_var, dtype=np.float64)
+    var: FloatArray = np.full(n_paths, uncond_var, dtype=np.float64)
+    prev_r2: FloatArray = np.full(n_paths, uncond_var, dtype=np.float64)
 
     for t in range(total):
         var = omega + alpha * prev_r2 + beta * var

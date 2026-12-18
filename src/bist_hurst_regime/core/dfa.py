@@ -35,6 +35,7 @@ def _dfa1_fluctuation_single(profile: FloatArray, s: int) -> float:
         return float("nan")
 
     fwd = profile[: n_seg * s].reshape(n_seg, s)
+    segs: FloatArray
     if n % s == 0:
         segs = fwd
     else:

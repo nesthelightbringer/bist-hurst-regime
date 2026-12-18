@@ -133,15 +133,15 @@ class YahooDataProvider:
             lvl0 = set(df.columns.get_level_values(0))
             lvl1 = set(df.columns.get_level_values(1))
             for sym, ysym in zip(chunk_syms, yf_syms, strict=True):
-                sub: pd.DataFrame | None = None
+                raw_sub: pd.DataFrame | pd.Series | None = None
                 if ysym in lvl0:
-                    sub = df[ysym].copy()
+                    raw_sub = df[ysym].copy()
                 elif ysym in lvl1:
-                    sub = df.xs(ysym, axis=1, level=1).copy()
-                if sub is None or "Close" not in sub.columns:
+                    raw_sub = df.xs(ysym, axis=1, level=1).copy()
+                if not isinstance(raw_sub, pd.DataFrame) or "Close" not in raw_sub.columns:
                     continue
-                avail = [c for c in cols_keep if c in sub.columns]
-                sub = sub[avail].dropna(subset=["Close"])
+                avail = [c for c in cols_keep if c in raw_sub.columns]
+                sub = raw_sub[avail].dropna(subset=["Close"])
                 if not sub.empty:
                     out[sym] = Bars(
                         symbol=sym,

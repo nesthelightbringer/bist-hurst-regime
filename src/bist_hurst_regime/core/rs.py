@@ -72,6 +72,7 @@ def _rs_mean_single(x: FloatArray, s: int) -> float:
         return float("nan")
 
     fwd = x[: n_seg * s].reshape(n_seg, s)
+    segs: FloatArray
     if n % s == 0:
         segs = fwd
     else:
@@ -197,6 +198,7 @@ def rs_anis_lloyd_batch(
         s = int(s_val)
         n_seg = n // s
         fwd = arr[:, : n_seg * s].reshape(n_paths, n_seg, s)
+        segs: FloatArray
         if n % s == 0:
             segs = fwd
         else:

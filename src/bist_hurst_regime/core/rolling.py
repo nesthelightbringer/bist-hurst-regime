@@ -77,7 +77,7 @@ def compute_rolling_hurst(
         )
 
     # All candidate end indices: window-1 .. n_total-1
-    all_ends = np.arange(window - 1, n_total, dtype=np.int64)
+    all_ends: IntArray = np.arange(window - 1, n_total, dtype=np.int64)
     if step > 1:
         # Anchor to include the very last bar
         offset = (len(all_ends) - 1) % step

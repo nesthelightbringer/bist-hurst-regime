@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Hashable
 from datetime import datetime
 from typing import cast
 
@@ -42,7 +43,7 @@ def resample_ohlcv(
     if daily_closed.empty or tf == "D":
         return daily_closed
 
-    agg = {c: _OHLCV_AGG[c] for c in daily_closed.columns if c in _OHLCV_AGG}
+    agg: dict[Hashable, str] = {c: _OHLCV_AGG[c] for c in daily_closed.columns if c in _OHLCV_AGG}
     if "Close" not in agg:
         raise ValueError("DataFrame must contain a 'Close' column for resampling")
 
