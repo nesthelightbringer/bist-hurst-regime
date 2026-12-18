@@ -162,6 +162,14 @@ Minute bars (`1m`–`30m`) and cross-session resamples (`6H`, `12H`, `3D`) are e
 
 ---
 
+## Contributors
+
+- [@adecust](https://github.com/adecust)
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup and offline quality gates.
+
+---
+
 ## License & Disclaimer
 
 MIT License — see [LICENSE](LICENSE). This software is strictly for quantitative research and educational purposes and does **not** constitute investment advice under SPK regulations.

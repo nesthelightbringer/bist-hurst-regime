@@ -93,4 +93,12 @@ bist-hurst serve
 - **v0.2:** **VİOP tek hisse vadeli kontratları** — sürekli kontrat roll yönetimi (back-adjusted vs. ratio), vade farkındalıklı DQ kapısı, spot–vadeli $H^*$ ayrışması; kısa/uzun bellek ayrımı için **Lo modified R/S** ve **Local Whittle** tahminleyicileri.
 - **Sonrası:** Lisanslı `DataProvider` eklentileri, point-in-time tarihsel `XU100` backtest'i ve piyasa geneli Hurst breadth endeksi.
 
+## Katkıda Bulunanlar
+
+- [@adecust](https://github.com/adecust)
+
+Geliştirme kurulumu ve çevrimdışı kalite kapıları için bkz. [CONTRIBUTING.md](CONTRIBUTING.md).
+
+---
+
 Lisans: [MIT](LICENSE).

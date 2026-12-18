@@ -11,6 +11,7 @@ license = { file = "LICENSE" }
 requires-python = ">=3.10"
 authors = [
     { name = "BISTQuantative" },
+    { name = "adecust" },
 ]
 keywords = [
     "bist",

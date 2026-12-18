@@ -1,0 +1,2 @@
+# Preserve exact byte-for-byte integrity (SHA-256) of vendored static assets on Windows & POSIX
+src/bist_hurst_regime/web/static/vendor/** -text
