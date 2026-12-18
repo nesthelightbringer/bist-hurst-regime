@@ -56,8 +56,8 @@ def _print_scan_table(result: ScanResult) -> None:
             table.add_column(col, justify=just)  # type: ignore[arg-type]
 
         style_map = {
-            Regime.PERSISTENT: "bold cyan",
-            Regime.ANTI_PERSISTENT: "bold magenta",
+            Regime.PERSISTENT: "bold yellow",
+            Regime.ANTI_PERSISTENT: "bold cyan",
             Regime.NO_MEMORY: "dim",
             Regime.INSUFFICIENT: "bold red",
         }

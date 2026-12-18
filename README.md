@@ -1,42 +1,64 @@
 # bist-hurst-regime
 
-> Statistically calibrated Hurst exponent regime detection engine for **BIST100** equities (DFA-1, Anis–Lloyd R/S, GHE, Wild bootstrap, Benjamini–Hochberg FDR, and stateless Schmitt-trigger hysteresis).
+[![Python](https://img.shields.io/badge/python-3.10%2B-3776AB)](pyproject.toml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-22C58B)](LICENSE)
+[![Validation](https://img.shields.io/badge/validation-Davies--Harte%20MC%20PASS-E59A2B)](docs/validation.md)
+[![CI](https://img.shields.io/badge/CI-offline%20%2859%20fast%20tests%29-4C8EDA)](.github/workflows/ci.yml)
 
-[Türkçe Dokümantasyon](README.tr.md) · [Methodology](docs/methodology.md) · [Synthetic Validation](docs/validation.md)
+> Statistically calibrated Hurst exponent regime detection engine for **BIST100** equities — **DFA-1**, **Anis–Lloyd R/S**, **GHE**, **Wild bootstrap**, **Benjamini–Hochberg FDR**, **stateless Schmitt hysteresis**, and a zero-build local **Obsidian Desk** dashboard.
+
+[Türkçe Dokümantasyon](README.tr.md) · [Methodology](docs/methodology.md) · [Validation Benchmarks](docs/validation.md) · [Security](SECURITY.md)
+
+> ⚠️ **Research & Education Only:** Not investment advice under Capital Markets Board of Türkiye (SPK) regulations or any other jurisdiction. Yahoo Finance data is unofficial and not redistributed.
+
+<p align="center">
+  <img src="docs/screenshots/eqs-screener.png" alt="Obsidian Desk — EQS Screener and Split Inspector showing dual-TF H* table with 95% CI whiskers, uPlot rolling H*(t) Schmitt hysteresis chart, and DFA-1 log-log power-law fit" width="100%">
+</p>
+<p align="center">
+  <sub>Snapshot: Official BIST100 (XU100), D/W, bar date 2026-12-18 · Inspector: GLYHO (W) · Yahoo Finance data (unofficial) · Not investment advice</sub>
+</p>
 
 ---
 
 ## Why This Library Exists
 
-Naive Hurst exponent scanners on short financial windows (e.g., classic R/S with $N=125$ and fixed `0.40 / 0.60` cutoffs) suffer from severe finite-sample upward bias ($E[\hat{H}_{\text{R/S}}] \approx 0.56\text{–}0.60$ on pure white noise), high standard error ($\sigma_{\hat{H}} \approx 0.08\text{–}0.11$), whipsaw transitions, and unadjusted corporate-action artifacts.
+Naive Hurst exponent scanners on short financial windows (e.g., classic R/S with $N=125$, `ddof=1`, and fixed `0.40 / 0.60` cutoffs) suffer from severe finite-sample upward bias: on an identical `2026-12-18` `XU100` daily snapshot, naive R/S averages **`H = 0.590`** and flags **44% of BIST100** (including `THYAO` at `0.628` and `AKBNK` at `0.667`) as *"Strong Trend"*.
 
-`bist-hurst-regime` fixes these systematically:
+`bist-hurst-regime` fixes this systematically:
 
-- **Three complementary pure-NumPy estimators** (no `scipy` dependency):
+- **Three complementary pure-NumPy estimators** (zero `scipy` dependency):
   - **Primary:** Vectorized **DFA-1** (1st-order Detrended Fluctuation Analysis) with forward + backward segmentation so recent bars are never dropped.
-  - **Secondary:** **Anis–Lloyd (1976) bias-corrected R/S** using population standard deviation (`ddof=0`) and analytical $E[(R/S)_n]$.
+  - **Secondary:** **Anis–Lloyd (1976) bias-corrected R/S** using population standard deviation (`ddof=0`) and exact analytical $E[(R/S)_n]$.
   - **Diagnostic:** **Generalized Hurst Exponent (GHE, $q=1,2$)** computed on the demeaned log-price profile (immune to inflationary nominal drift).
-- **Rigorous finite-sample calibration & uncertainty:**
+- **Finite-sample calibration & multiple-testing control:**
   - Precomputed deterministic **Gaussian null tables** ($\mu_0(N), \sigma_0(N)$) giving bias-corrected $\hat{H}^*$, $z$-scores, and 95% confidence bands.
-  - Ticker-level **Wild (Rademacher sign-flip) bootstrap** preserving volatility clustering and fat tails (`|r_t|`) while testing directional memory.
+  - Ticker-level **Wild (Rademacher sign-flip) bootstrap** preserving BIST volatility clustering and fat tails (`|r_t|`) while testing directional memory.
   - Cross-sectional **Benjamini–Hochberg FDR** ($q = 0.10$) across all scanned `(symbol, timeframe)` pairs.
-- **Stateless Schmitt-trigger hysteresis:** Deterministically replayed over trailing closed BIST bars (`Europe/Istanbul`), preventing whipsaw flips and state-file drift.
-- **Official BIST100 universe (`XU100`, `XU050`, `XU030`):** Packaged from Borsa İstanbul's official equity index constituent file with official BIST sector codes and staleness warnings.
-- **BIST-aware Data Quality (DQ) gate & clone guard:** Drops unclosed intraday/daily/weekly bars, flags stale series and suspected unadjusted corporate actions (respecting the March 2020 `±20% → ±10%` BIST price limit change), and raises `DataIntegrityError` if any two symbols share hash-identical close series.
+- **Stateless Schmitt-trigger hysteresis:** Deterministically replayed over trailing closed BIST bars (`Europe/Istanbul`, `18:15 IST` cutoff), eliminating whipsaw flips and state-file drift.
+- **Official BIST100 universe (`XU100`, `XU050`, `XU030`):** Built directly from Borsa İstanbul's official equity index constituent file with official BIST sector codes (`XUSIN`, `XUMAL`, `XUHIZ`, `XUTEK`, `XBANK`, `XHOLD`, …) and >100-day staleness warnings.
+- **BIST-aware Data Quality (DQ) gate & clone guard:** Drops unclosed bars, flags stale series and suspected unadjusted corporate actions (respecting the March 2020 `±20% → ±10%` BIST price limit change), and raises `DataIntegrityError` if any two symbols share hash-identical close series.
 
-> **Statistical Reality Check:** At $N = 250$ daily returns, the null standard error of DFA-1 is $\sigma_0 \approx 0.079$. Most BIST100 equities most of the time will classify as `NO_MEMORY`. **That is the statistically correct outcome** — not a bug.
+> **Statistical Reality Check:** At $N = 250$ daily returns, the null standard error of DFA-1 is $\sigma_0 \approx 0.079$. On the `2026-12-18` `XU100` daily scan, **94/100** stocks classify as `NO_MEMORY` (including `THYAO` and `ASELS`), `2` as `ANTI_PERSISTENT`, and `4` are DQ-quarantined (`INSUFFICIENT`). **That is the statistically honest result.**
 
 ---
 
 ## Installation
 
 ```bash
-pip install -e ".[yahoo,cli,web]"
+git clone https://github.com/<OWNER>/bist-hurst-regime.git
+cd bist-hurst-regime
+pip install -e ".[all]"
+```
+
+Or install directly from a release tag:
+
+```bash
+pip install "bist-hurst-regime[all] @ git+https://github.com/<OWNER>/bist-hurst-regime@v0.1.0"
 ```
 
 Optional extras:
-- `yahoo`: live OHLCV fetching via `yfinance` (single-threaded batch mode with retry and clone guard)
-- `cli`: rich terminal tables via `rich`
+- `yahoo`: live OHLCV fetching via `yfinance` (single-threaded batch mode with retry and SHA-256 clone guard)
+- `cli`: formatted terminal tables via `rich`
 - `web`: local **Obsidian Desk** web dashboard (`fastapi`, `uvicorn`, vendored `uPlot`, zero Node/CDN)
 - `dev`: `pytest`, `ruff`, `mypy`, `httpx`, `build`
 
@@ -50,19 +72,20 @@ Optional extras:
 # Verify official BIST100 / XU050 / XU030 universe integrity
 bist-hurst universe check
 
-# Run synthetic Monte Carlo validation benchmark
+# Run synthetic Davies-Harte Monte Carlo validation benchmark (offline)
 bist-hurst validate --quick
 
 # Scan official BIST100 on Daily (N=250) and Weekly (N=156) closed bars
 bist-hurst scan --index XU100 --tf D,W
 
+# Multi-timeframe profiles & rolling H* history for THYAO and ASELS
+bist-hurst ticker THYAO --tf D,W,M --history
+bist-hurst ticker ASELS --tf D,W,M --history
+
 # Scan only BIST banking sector inside XU100 and export CSV
 bist-hurst scan --index XU100 --sector XBANK --tf D,W --out xbank.csv
 
-# Multi-timeframe profile + rolling H* history for a single ticker
-bist-hurst ticker THYAO --tf D,W,M --history
-
-# Bring-your-own-data CSV estimation (no network required)
+# Bring-your-own-data CSV estimation (zero network)
 bist-hurst estimate --csv prices.csv --column Close
 
 # Launch local Obsidian Desk web dashboard (127.0.0.1:8080, zero external requests)
@@ -80,12 +103,41 @@ returns = generate_fgn(250, hurst=0.75, seed=42)
 res = estimate_hurst(returns, is_returns=True, null_mode="wild")
 print(f"H*={res.h_corrected:.3f} [{res.ci_low:.3f}, {res.ci_high:.3f}], z={res.z:+.2f}, p_wild={res.p_wild:.3f}")
 
-# 2. Official XU030 / XU100 scan
+# 2. Scan THYAO and ASELS across Daily & Weekly closed bars
 scanner = RegimeScanner()
-scan_res = scanner.run(ScanConfig(index="XU030", timeframes=("D", "W")))
+scan_res = scanner.run(ScanConfig(symbols=("THYAO", "ASELS"), timeframes=("D", "W"), save_history=False))
 df = scan_res.to_dataframe()
-print(df[["symbol", "timeframe", "h_dfa_corrected", "z_dfa", "regime", "confidence"]].head())
+print(df[["symbol", "timeframe", "h_dfa_corrected", "z_dfa", "p_wild", "regime", "relative_sign"]])
 ```
+
+---
+
+## Obsidian Desk (Local Web Dashboard)
+
+`bist-hurst serve` starts a hardened loopback-only (`127.0.0.1:8080`) dashboard with **zero Node build step**, **zero external CDN/font requests**, strict CSP (`default-src 'self'; style-src 'self'`), and vendored `uPlot v1.6.31`:
+
+- **Tab 1 (`EQS SCREENER`):** Dual-TF (`D` & `W`) high-density `24px` grid with fixed-scale 72px inline SVG `95% CI` whiskers, 3-estimator agreement pips, `NO_MEMORY` cutoff divider, and a resizable Split Inspector (`uPlot` rolling `H*(t) ± 1.96σ0` + Schmitt transition ribbon + SVG log-log `F(s) vs s`).
+- **Tab 2 (`MAP & VOLCANO`):** Official BIST sector hierarchy treemap (`Main → Sub → Ticker`, equal-weighted), cross-sectional Volcano Plot (`|z_dfa|` ⇄ `-log10(p)` with BH-FDR line), and 1-click Top-25 CI Forest Plot.
+- **Tab 3 (`TRANSITIONS`):** Bar-dated SQLite Schmitt transitions and DQ Quarantine Audit.
+- **Keyboard-first:** `/` or `Ctrl+K` command bar (`THYAO D`, `ASELS W`, `XBANK`, `SCAN XU030 D,W`), `↑/↓` live inspector, `1/2/3` tabs, `A/F/Q/S/L/C/Y` toggles, `G` (`GRAB`) JSON/PNG/standalone-SVG export, `?` shortcut help.
+
+<p align="center">
+  <img src="docs/screenshots/map-volcano.png" alt="Obsidian Desk — BIST Sector Treemap and Cross-Sectional Volcano Plot" width="100%">
+</p>
+
+---
+
+## Offline Validation Summary
+
+Reproducible via `bist-hurst validate --n 250 --m 500` and `python scripts/compare_naive_vs_calibrated.py` (full tables in [docs/validation.md](docs/validation.md)):
+
+| Test | Result |
+|---|---|
+| iid Gaussian White Noise ($N=250$, $M=500$) | Mean $\hat{H}^* = 0.5020$, two-sided FP = **4.8%** |
+| Persistent fGn ($H=0.75$, $N=250 / 500$) | Detection power = **80.2%** / **96.4%** |
+| Anti-persistent fGn ($H=0.25$, $N=250 / 500$) | Detection power = **94.4%** / **99.8%** |
+| GARCH(1,1)-t(4) Vol Clustering ($N=500$) | Wild bootstrap $p<0.05$ rate = **5.3%** |
+| Official `XU100` Daily (`2026-12-18`) | Naive R/S: **44% Strong Trend** (`THYAO` `0.628`) → Calibrated: **94% `NO_MEMORY`** (`THYAO` `0.573`, `ASELS` `0.461`), **4 DQ-quarantined** |
 
 ---
 
@@ -98,18 +150,18 @@ print(df[["symbol", "timeframe", "h_dfa_corrected", "z_dfa", "regime", "confiden
 | `M` (Profile) | Resampled `ME` from closed `1d` | `120` | 1 | Flagged `low_precision` |
 | `1H` *(Experimental)* | Closed `1h` bars (`--experimental`) | `480` | 4 | Overnight gaps excluded + hourly vol normalized |
 
-Minute bars (`1m`–`30m`) and cross-session resamples (`6H`, `12H`, `3D`) are intentionally excluded due to microstructure bid-ask bounce and overnight-gap contamination.
+Minute bars (`1m`–`30m`) and cross-session resamples (`6H`, `12H`, `3D`) are excluded due to bid-ask bounce and overnight-gap contamination.
 
 ---
 
-## Known Limitations
+## Roadmap
 
-1. **Short-range vs. long-range memory:** Finite-sample DFA-1 and R/S cannot fully separate strong short-range AR(1) autocorrelation from true long-range dependence (quantified explicitly in [docs/validation.md](docs/validation.md)).
-2. **Observer-only:** `PERSISTENT` / `ANTI_PERSISTENT` measure statistical memory, **not** price direction or trend profitability. Always evaluate direction separately (nominal and XU100-relative returns are reported alongside memory).
-3. **Data source:** Yahoo Finance data is unofficial, delayed/unverified for corporate actions, and is **not redistributed** in this repository. For production research, plug in a licensed `DataProvider` or local CSVs.
+- **v0.1 (current):** Official **BIST100 spot equities** (`XU100`/`XU050`/`XU030`), `D`/`W`/`M` + experimental `1H`, pure-NumPy calibrated core, CLI, and Obsidian Desk local dashboard.
+- **v0.2:** **VİOP single-stock futures** — continuous-contract roll handling (back-adjusted vs. ratio), expiry-aware DQ gate, spot–futures basis & $H^*$ divergence view; **Lo modified R/S** & **Local Whittle** estimators to separate short-range AR(1) from true long-range memory.
+- **Later:** Licensed `DataProvider` plugins, point-in-time historical `XU100` backtesting, and market-wide Hurst breadth index.
 
 ---
 
-## Disclaimer
+## License & Disclaimer
 
-This software is provided strictly for quantitative research and educational purposes. It does **not** constitute investment advice under Capital Markets Board of Türkiye (SPK) regulations or any other jurisdiction. See [LICENSE](LICENSE) (MIT).
+MIT License — see [LICENSE](LICENSE). This software is strictly for quantitative research and educational purposes and does **not** constitute investment advice under SPK regulations.

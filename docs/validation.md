@@ -1,15 +1,18 @@
-# Synthetic Validation Benchmark
+# Synthetic & Cross-Sectional Validation
 
 Reproducible via:
 
 ```bash
 bist-hurst validate --n 250 --m 500
 bist-hurst validate --n 500 --m 500
+python scripts/compare_naive_vs_calibrated.py
 ```
 
 All fractional Gaussian noise (fGn) paths are generated via exact Davies–Harte circulant embedding (`seed = 20261218`).
 
-## Benchmark Results ($N = 250$, $M = 500$)
+---
+
+## 1. Synthetic Benchmark ($N = 250$, $M = 500$)
 
 | Scenario | N | M | True H | Mean H* | Bias | RMSE | SD | Pers% | Anti% | Active/FP% | Status | Note |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|:---:|---|
@@ -22,7 +25,7 @@ All fractional Gaussian noise (fGn) paths are generated via exact Davies–Harte
 | AR(1) phi=+0.20 (known limit) | 250 | 500 | — | 0.5537 | — | — | 0.0873 | 12.8% | 0.0% | 12.8% | PASS | Short-memory shifts H* > 0.52 (documented limitation) |
 | AR(1) phi=-0.20 (known limit) | 250 | 500 | — | 0.4448 | — | — | 0.0742 | 0.2% | 8.0% | 8.2% | PASS | Negative short-memory shifts H* < 0.48 (documented limitation) |
 
-## Benchmark Results ($N = 500$, $M = 500$)
+## 2. Synthetic Benchmark ($N = 500$, $M = 500$)
 
 | Scenario | N | M | True H | Mean H* | Bias | RMSE | SD | Pers% | Anti% | Active/FP% | Status | Note |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|:---:|---|
@@ -35,9 +38,31 @@ All fractional Gaussian noise (fGn) paths are generated via exact Davies–Harte
 | AR(1) phi=+0.20 (known limit) | 500 | 500 | — | 0.5400 | — | — | 0.0601 | 10.8% | 0.0% | 10.8% | PASS | Short-memory shifts H* > 0.52 (documented limitation) |
 | AR(1) phi=-0.20 (known limit) | 500 | 500 | — | 0.4565 | — | — | 0.0586 | 0.0% | 10.6% | 10.6% | PASS | Negative short-memory shifts H* < 0.48 (documented limitation) |
 
+---
+
+## 3. Naive Classic R/S vs. Calibrated Engine on Official `XU100` (Daily, `2026-12-18`)
+
+Reproduced on the exact same cached official `XU100` cross-section (`N_stocks = 100`, bar date `2026-12-18`, Yahoo Finance adjusted closes) via `python scripts/compare_naive_vs_calibrated.py`:
+
+| Engine | Window | Cross-Sectional Mean H | Persistent / Strong Trend | Random Walk / No Memory | Anti-Persistent / Mean Rev | DQ Quarantine (`INSUFFICIENT`) |
+|---|---:|---:|---:|---:|---:|---:|
+| **Naive Classic R/S** (`ddof=1`, fixed `0.40/0.60`, no DQ) | 125 | **0.590** | **44** (44%) | 56 (56%) | 0 (0%) | 0 |
+| **Calibrated `bist-hurst-regime`** (`DFA-1` + `AL-R/S` + `Wild` + `Schmitt` + `DQ`) | 250 | **0.487** | **0** (0%) | **94** (94%) | **2** (2%) | **4** (4%) |
+
+### Spotlight Examples (`XU100` Daily, `2026-12-18`)
+
+| Symbol | Naive R/S (`N=125`) | Naive Label | Calibrated `H*(DFA-1)` (`N=250`) | `z_dfa` | Calibrated Regime |
+|---|---:|---|---:|---:|---|
+| **THYAO** | `0.628` | `STRONG_TREND` | `0.573` | `+0.92` | `NO_MEMORY` |
+| **ASELS** | `0.402` | `RANDOM_WALK` | `0.461` | `-0.49` | `NO_MEMORY` |
+| **AKBNK** | `0.667` | `STRONG_TREND` | `0.607` | `+1.35` | `NO_MEMORY` |
+| **GARAN** | `0.587` | `RANDOM_WALK` | `0.525` | `+0.31` | `NO_MEMORY` |
+| **ENJSA** | `0.485` | `RANDOM_WALK` | `0.400` | `-1.26` | `ANTI_PERSISTENT` *(held by Schmitt exit rail)* |
+| **TRALT** | `0.501` | `RANDOM_WALK` | `0.348` | `-1.92` | `ANTI_PERSISTENT` *(held by Schmitt exit rail)* |
+
 ## Key Takeaways
 
-- **Zero finite-sample upward bias on white noise:** `Mean H* = 0.502` (vs. `~0.58` in legacy classic R/S), keeping two-sided false positives under 5%.
+- **Finite-sample bias eliminated:** Naive R/S (`N=125, ddof=1`) centers around `0.59` on real BIST100 daily returns and flags 44% of XU100 (including `THYAO` and `AKBNK`) as "Strong Trend" even though their 95% CI spans `0.50`. Calibrated DFA-1 centers around `0.487` with `<5%` white-noise false positives.
 - **Strong power at $N=500$:** 96.4% detection on $H=0.75$ and 99.8% on $H=0.25$.
 - **Volatility clustering protection:** Under GARCH(1,1)-t(4), Gaussian null false positives rise to ~8%, while the Wild sign-flip bootstrap brings the rejection rate back down to 5.3% at $N=500$.
 - **Short-memory limitation (AR(1)):** Strong lag-1 autocorrelation ($\phi = \pm 0.20$) shifts finite-sample $\hat{H}^*$ toward $0.54\text{–}0.55$ (or $0.44\text{–}0.46$), decaying slowly as $N$ grows. Separating short-range from long-range dependence (Lo modified R/S / Local Whittle) is planned for v0.2.
