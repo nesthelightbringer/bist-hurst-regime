@@ -5,7 +5,7 @@ Contributions that strengthen statistical rigor, BIST data-quality handling, or 
 ## Development Setup
 
 ```bash
-git clone https://github.com/<OWNER>/bist-hurst-regime.git
+git clone https://github.com/nesthelightbringer/bist-hurst-regime.git
 cd bist-hurst-regime
 python -m venv .venv
 # Linux/macOS: source .venv/bin/activate

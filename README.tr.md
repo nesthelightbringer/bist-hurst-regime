@@ -44,7 +44,7 @@ Klasik R/S analizinin kısa pencerelerde ($N=125$, `ddof=1`) ve sabit `0.40 / 0.
 ## Kurulum & Hızlı Başlangıç
 
 ```bash
-git clone https://github.com/<OWNER>/bist-hurst-regime.git
+git clone https://github.com/nesthelightbringer/bist-hurst-regime.git
 cd bist-hurst-regime
 pip install -e ".[all]"
 ```
@@ -95,6 +95,7 @@ bist-hurst serve
 
 ## Katkıda Bulunanlar
 
+- [@nesthelightbringer](https://github.com/nesthelightbringer) *(proje sahibi)*
 - [@adecust](https://github.com/adecust)
 
 Geliştirme kurulumu ve çevrimdışı kalite kapıları için bkz. [CONTRIBUTING.md](CONTRIBUTING.md).

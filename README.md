@@ -45,7 +45,7 @@ Naive Hurst exponent scanners on short financial windows (e.g., classic R/S with
 ## Installation
 
 ```bash
-git clone https://github.com/<OWNER>/bist-hurst-regime.git
+git clone https://github.com/nesthelightbringer/bist-hurst-regime.git
 cd bist-hurst-regime
 pip install -e ".[all]"
 ```
@@ -53,7 +53,7 @@ pip install -e ".[all]"
 Or install directly from a release tag:
 
 ```bash
-pip install "bist-hurst-regime[all] @ git+https://github.com/<OWNER>/bist-hurst-regime@v0.1.0"
+pip install "bist-hurst-regime[all] @ git+https://github.com/nesthelightbringer/bist-hurst-regime@v0.1.0"
 ```
 
 Optional extras:
@@ -164,6 +164,7 @@ Minute bars (`1m`–`30m`) and cross-session resamples (`6H`, `12H`, `3D`) are e
 
 ## Contributors
 
+- [@nesthelightbringer](https://github.com/nesthelightbringer) *(maintainer)*
 - [@adecust](https://github.com/adecust)
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup and offline quality gates.

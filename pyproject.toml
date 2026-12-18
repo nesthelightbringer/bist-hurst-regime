@@ -10,7 +10,7 @@ readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.10"
 authors = [
-    { name = "BISTQuantative" },
+    { name = "nesthelightbringer" },
     { name = "adecust" },
 ]
 keywords = [
@@ -66,6 +66,12 @@ dev = [
 all = [
     "bist-hurst-regime[yahoo,cli,web]",
 ]
+
+[project.urls]
+Homepage = "https://github.com/nesthelightbringer/bist-hurst-regime"
+Repository = "https://github.com/nesthelightbringer/bist-hurst-regime"
+Issues = "https://github.com/nesthelightbringer/bist-hurst-regime/issues"
+Changelog = "https://github.com/nesthelightbringer/bist-hurst-regime/blob/main/CHANGELOG.md"
 
 [project.scripts]
 bist-hurst = "bist_hurst_regime.cli:main"
