@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import Enum
 
@@ -215,7 +216,7 @@ def summarize_direction(
 
 
 def benjamini_hochberg(
-    p_values: list[float | None] | NDArray[np.floating],
+    p_values: Sequence[float | None] | NDArray[np.floating],
     *,
     q: float = 0.10,
 ) -> tuple[list[bool], list[float]]:

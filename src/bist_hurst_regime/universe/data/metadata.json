@@ -1,0 +1,12 @@
+{
+  "as_of": "2026-12-18",
+  "period": "2026-Q4",
+  "source": "Borsa Istanbul official equity index constituents",
+  "source_url": "https://www.borsaistanbul.com/datum/hisse_endeks_ds.csv",
+  "benchmark": "XU100",
+  "counts": {
+    "XU100": 100,
+    "XU050": 50,
+    "XU030": 30
+  }
+}
