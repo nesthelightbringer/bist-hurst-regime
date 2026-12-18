@@ -487,8 +487,9 @@ class RegimeScanner:
             prev_regime = None
             transitioned = False
 
-        # Benchmark-relative direction over exact aligned return dates
+        # Benchmark-relative direction over aligned return dates (>=95% date overlap)
         bench_ret: np.ndarray | None = None
+        dir_returns = tail_returns
         if bench_df is not None and not bench_df.empty and spec.label != "1H":
             b_clean = bench_df.dropna(subset=["Close"])
             if len(b_clean) >= 2:
@@ -497,10 +498,12 @@ class RegimeScanner:
                     index=b_clean.index[1:],
                 )
                 aligned = b_ret_s.reindex(tail_dates)
-                if aligned.notna().all():
-                    bench_ret = aligned.to_numpy(dtype=np.float64)
+                valid_mask = aligned.notna().to_numpy()
+                if len(valid_mask) >= 10 and float(np.mean(valid_mask)) >= 0.95:
+                    dir_returns = tail_returns[valid_mask]
+                    bench_ret = aligned.to_numpy(dtype=np.float64)[valid_mask]
 
-        direction = summarize_direction(tail_returns, bench_ret)
+        direction = summarize_direction(dir_returns, bench_ret)
         confidence, conf_notes = classify_confidence(
             regime=regime,
             z_dfa=est.z,
