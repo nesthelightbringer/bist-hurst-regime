@@ -31,13 +31,14 @@ Naive Hurst exponent scanners on short financial windows (e.g., classic R/S with
 ## Installation
 
 ```bash
-pip install -e ".[yahoo,cli]"
+pip install -e ".[yahoo,cli,web]"
 ```
 
 Optional extras:
 - `yahoo`: live OHLCV fetching via `yfinance` (single-threaded batch mode with retry and clone guard)
 - `cli`: rich terminal tables via `rich`
-- `dev`: `pytest`, `ruff`, `mypy`, `build`
+- `web`: local **Obsidian Desk** web dashboard (`fastapi`, `uvicorn`, vendored `uPlot`, zero Node/CDN)
+- `dev`: `pytest`, `ruff`, `mypy`, `httpx`, `build`
 
 ---
 
@@ -63,6 +64,9 @@ bist-hurst ticker THYAO --tf D,W,M --history
 
 # Bring-your-own-data CSV estimation (no network required)
 bist-hurst estimate --csv prices.csv --column Close
+
+# Launch local Obsidian Desk web dashboard (127.0.0.1:8080, zero external requests)
+bist-hurst serve
 ```
 
 ### Python API

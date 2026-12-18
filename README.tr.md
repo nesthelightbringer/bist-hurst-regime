@@ -31,7 +31,7 @@ Klasik R/S analizinin kısa pencerelerde ($N=125$) ve sabit `0.40 / 0.60` eşikl
 ## Kurulum & Hızlı Başlangıç
 
 ```bash
-pip install -e ".[yahoo,cli]"
+pip install -e ".[yahoo,cli,web]"
 
 # Resmî XU100 / XU050 / XU030 bütünlüğünü doğrula
 bist-hurst universe check
@@ -47,6 +47,9 @@ bist-hurst ticker THYAO --tf D,W,M --history
 
 # Kendi CSV dosyan üzerinden çevrimdışı Hurst tahmini
 bist-hurst estimate --csv veri.csv --column Close
+
+# Yerel Obsidian Desk web dashboard'ını aç (127.0.0.1:8080, sıfır dış ağ isteği)
+bist-hurst serve
 ```
 
 ---

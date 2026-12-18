@@ -161,3 +161,113 @@ class HistoryStore:
             )
             cols = [d[0] for d in cur.description]
             return [dict(zip(cols, row, strict=True)) for row in cur.fetchall()]
+
+    def load_scan(self, scan_id: str) -> ScanResult | None:
+        """Rehydrate a full ``ScanResult`` from SQLite by ``scan_id``."""
+        from ..core.regime import Confidence, Regime
+        from .scan import ScanResult, TickerSignal, Transition
+
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                SELECT scan_id, started_at, universe_name, universe_as_of
+                FROM scans
+                WHERE scan_id = ?
+                """,
+                (scan_id,),
+            ).fetchone()
+            if row is None:
+                return None
+
+            sig_rows = conn.execute(
+                """
+                SELECT payload_json
+                FROM signals
+                WHERE scan_id = ?
+                ORDER BY timeframe, symbol
+                """,
+                (scan_id,),
+            ).fetchall()
+            signals = tuple(
+                TickerSignal.from_dict(json.loads(r[0]))
+                for r in sig_rows
+            )
+
+            tr_rows = conn.execute(
+                """
+                SELECT bar_date, symbol, timeframe, previous_regime, new_regime,
+                       h_dfa_corrected, z_dfa, confidence
+                FROM transitions
+                WHERE scan_id = ?
+                ORDER BY bar_date DESC, symbol
+                """,
+                (scan_id,),
+            ).fetchall()
+            transitions = tuple(
+                Transition(
+                    bar_date=str(r[0]),
+                    symbol=str(r[1]),
+                    timeframe=str(r[2]),
+                    previous_regime=Regime(str(r[3])),
+                    new_regime=Regime(str(r[4])),
+                    h_dfa_corrected=float(r[5]) if r[5] is not None else float("nan"),
+                    z_dfa=float(r[6]) if r[6] is not None else float("nan"),
+                    confidence=Confidence(str(r[7])),
+                )
+                for r in tr_rows
+            )
+
+            return ScanResult(
+                scan_id=str(row[0]),
+                started_at=str(row[1]),
+                universe_name=str(row[2]),
+                universe_as_of=str(row[3]),
+                signals=signals,
+                transitions=transitions,
+                skipped=(),
+                warnings=(),
+            )
+
+    def latest_scan(self) -> ScanResult | None:
+        """Return the most recently persisted ``ScanResult``, or ``None`` if empty."""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT scan_id FROM scans ORDER BY started_at DESC LIMIT 1"
+            ).fetchone()
+        if row is None:
+            return None
+        return self.load_scan(str(row[0]))
+
+    def list_transitions(
+        self,
+        *,
+        limit: int = 100,
+        symbol: str | None = None,
+    ) -> list[dict[str, object]]:
+        """List persisted bar-dated transitions ordered newest bar_date first."""
+        with self._connect() as conn:
+            if symbol:
+                cur = conn.execute(
+                    """
+                    SELECT scan_id, bar_date, symbol, timeframe, previous_regime,
+                           new_regime, h_dfa_corrected, z_dfa, confidence
+                    FROM transitions
+                    WHERE symbol = ?
+                    ORDER BY bar_date DESC, scan_id DESC
+                    LIMIT ?
+                    """,
+                    (symbol.strip().upper(), limit),
+                )
+            else:
+                cur = conn.execute(
+                    """
+                    SELECT scan_id, bar_date, symbol, timeframe, previous_regime,
+                           new_regime, h_dfa_corrected, z_dfa, confidence
+                    FROM transitions
+                    ORDER BY bar_date DESC, symbol ASC
+                    LIMIT ?
+                    """,
+                    (limit,),
+                )
+            cols = [d[0] for d in cur.description]
+            return [dict(zip(cols, row, strict=True)) for row in cur.fetchall()]

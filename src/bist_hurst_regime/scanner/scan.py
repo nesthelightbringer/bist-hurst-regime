@@ -5,14 +5,15 @@ from __future__ import annotations
 import hashlib
 import math
 import uuid
-from dataclasses import dataclass, replace
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
-from typing import cast
+from typing import Any, cast
 
 import numpy as np
 import pandas as pd
 
-from ..core.estimate import estimate_hurst
+from ..core.estimate import HurstResult, estimate_hurst
 from ..core.regime import (
     Confidence,
     HysteresisConfig,
@@ -33,10 +34,27 @@ from .config import ScanConfig, get_timeframe_spec
 from .store import HistoryStore
 
 
+class ScanCancelledError(RuntimeError):
+    """Raised by a progress callback to cooperatively cancel an in-flight scan."""
+
+
 def _clean_float(v: float | None) -> float | None:
     if v is None:
         return None
     return float(v) if math.isfinite(v) else None
+
+
+def _opt_float(v: Any) -> float | None:
+    if v is None:
+        return None
+    val = float(v)
+    return val if math.isfinite(val) else None
+
+
+def _req_float(v: Any) -> float:
+    if v is None:
+        return float("nan")
+    return float(v)
 
 
 def _derive_seed(base_seed: int, symbol: str, timeframe: str) -> int:
@@ -121,6 +139,46 @@ class TickerSignal:
             "warnings": list(self.warnings),
         }
 
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> TickerSignal:
+        prev_raw = d.get("previous_regime")
+        return cls(
+            symbol=str(d["symbol"]),
+            timeframe=str(d["timeframe"]),
+            bar_date=str(d["bar_date"]),
+            n=int(d["n"]),
+            h_dfa=_req_float(d.get("h_dfa")),
+            h_dfa_corrected=_req_float(d.get("h_dfa_corrected")),
+            z_dfa=_req_float(d.get("z_dfa")),
+            ci_low=_req_float(d.get("ci_low")),
+            ci_high=_req_float(d.get("ci_high")),
+            r2_dfa=_req_float(d.get("r2_dfa")),
+            p_gauss=_req_float(d.get("p_gauss")),
+            p_wild=_opt_float(d.get("p_wild")),
+            fdr_q=_opt_float(d.get("fdr_q")),
+            fdr_significant=bool(d.get("fdr_significant", False)),
+            h_rs_al=_req_float(d.get("h_rs_al")),
+            h_rs_al_corrected=_req_float(d.get("h_rs_al_corrected")),
+            z_rs_al=_req_float(d.get("z_rs_al")),
+            h_ghe_q1=_req_float(d.get("h_ghe_q1")),
+            h_ghe_q2=_req_float(d.get("h_ghe_q2")),
+            estimators_agree=bool(d.get("estimators_agree", False)),
+            regime=Regime(str(d["regime"])),
+            previous_regime=Regime(str(prev_raw)) if prev_raw else None,
+            transitioned=bool(d.get("transitioned", False)),
+            confidence=Confidence(str(d["confidence"])),
+            confidence_notes=tuple(str(x) for x in d.get("confidence_notes", [])),
+            nominal_mean=_req_float(d.get("nominal_mean")),
+            nominal_t=_req_float(d.get("nominal_t")),
+            nominal_sign=str(d.get("nominal_sign", "FLAT")),
+            relative_mean=_opt_float(d.get("relative_mean")),
+            relative_t=_opt_float(d.get("relative_t")),
+            relative_sign=str(d["relative_sign"]) if d.get("relative_sign") is not None else None,
+            dq_level=QualityLevel(str(d["dq_level"])),
+            dq_flags=tuple(str(x) for x in d.get("dq_flags", [])),
+            warnings=tuple(str(x) for x in d.get("warnings", [])),
+        )
+
 
 @dataclass(frozen=True)
 class Transition:
@@ -155,6 +213,7 @@ class TickerProfile:
     symbol: str
     signals: tuple[TickerSignal, ...]
     histories: dict[str, tuple[pd.DatetimeIndex, RollingHurstResult]]
+    estimates: dict[str, HurstResult] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -218,6 +277,7 @@ class RegimeScanner:
         config: ScanConfig | None = None,
         *,
         now: datetime | None = None,
+        progress_cb: Callable[[int, int, str], None] | None = None,
     ) -> ScanResult:
         cfg = config or ScanConfig()
         ref_now = now_istanbul(now)
@@ -248,6 +308,9 @@ class RegimeScanner:
             if uni.stale_warning:
                 warnings_all.append(uni.stale_warning)
 
+        total_units = len(symbols) * len(tf_specs)
+        done_units = 0
+
         provider = self._get_provider(cfg.use_cache)
         needed_intervals = sorted({s.base_interval for s in tf_specs})
         fetch_syms = list(symbols)
@@ -256,6 +319,8 @@ class RegimeScanner:
 
         bars_by_interval: dict[str, dict[str, Bars]] = {}
         for iv in needed_intervals:
+            if progress_cb is not None:
+                progress_cb(done_units, total_units, f"fetch:{iv}")
             start_str = self._default_start_for_interval(iv, ref_now)
             bars_by_interval[iv] = provider.fetch_batch(fetch_syms, interval=iv, start=start_str)
 
@@ -275,20 +340,25 @@ class RegimeScanner:
                 bars = iv_map.get(sym)
                 if bars is None or bars.df.empty:
                     skipped.append((sym, spec.label, "no_data"))
-                    continue
-
-                sig, _, skip_reason = self._evaluate_single(
-                    sym=sym,
-                    bars_df=bars.df,
-                    bench_df=bench_df,
-                    spec_label=spec.label,
-                    cfg=cfg,
-                    ref_now=ref_now,
-                )
-                if sig is None:
-                    skipped.append((sym, spec.label, skip_reason or "insufficient_data"))
                 else:
-                    raw_signals.append(sig)
+                    sig, _, _, skip_reason = self._evaluate_single(
+                        sym=sym,
+                        bars_df=bars.df,
+                        bench_df=bench_df,
+                        spec_label=spec.label,
+                        cfg=cfg,
+                        ref_now=ref_now,
+                    )
+                    if sig is None:
+                        skipped.append((sym, spec.label, skip_reason or "insufficient_data"))
+                    else:
+                        raw_signals.append(sig)
+                done_units += 1
+                if progress_cb is not None:
+                    progress_cb(done_units, total_units, f"eval:{sym}/{spec.label}")
+
+        if progress_cb is not None:
+            progress_cb(done_units, total_units, "fdr")
 
         # Apply Benjamini-Hochberg FDR across all signals in the scan
         p_for_fdr = [
@@ -331,10 +401,13 @@ class RegimeScanner:
             warnings=tuple(warnings_all),
         )
 
-        if cfg.save_history and self._store is not None:
-            self._store.save_scan(result)
-        elif cfg.save_history and self._raw_provider is None:
-            HistoryStore().save_scan(result)
+        if cfg.save_history:
+            if progress_cb is not None:
+                progress_cb(done_units, total_units, "save")
+            if self._store is not None:
+                self._store.save_scan(result)
+            elif self._raw_provider is None:
+                HistoryStore().save_scan(result)
 
         return result
 
@@ -345,6 +418,7 @@ class RegimeScanner:
         timeframes: tuple[str, ...] = ("D", "W", "M"),
         config: ScanConfig | None = None,
         now: datetime | None = None,
+        tail_bars: int | None = None,
     ) -> TickerProfile:
         """Deep multi-timeframe profile for a single ticker with rolling history."""
         sym = normalize_bist_symbol(symbol)
@@ -370,6 +444,7 @@ class RegimeScanner:
 
         signals: list[TickerSignal] = []
         histories: dict[str, tuple[pd.DatetimeIndex, RollingHurstResult]] = {}
+        estimates: dict[str, HurstResult] = {}
 
         for spec in tf_specs:
             iv_map = bars_by_iv.get(spec.base_interval, {})
@@ -382,21 +457,29 @@ class RegimeScanner:
                 if bench_bars is not None and not bench_bars.df.empty
                 else None
             )
-            sig, roll_tuple, _ = self._evaluate_single(
+            sig, roll_tuple, est, _ = self._evaluate_single(
                 sym=sym,
                 bars_df=bars.df,
                 bench_df=bench_df,
                 spec_label=spec.label,
                 cfg=cfg,
                 ref_now=ref_now,
-                full_history=True,
+                full_history=(tail_bars is None),
+                history_tail_bars=tail_bars,
             )
             if sig is not None:
                 signals.append(sig)
             if roll_tuple is not None:
                 histories[spec.label] = roll_tuple
+            if est is not None:
+                estimates[spec.label] = est
 
-        return TickerProfile(symbol=sym, signals=tuple(signals), histories=histories)
+        return TickerProfile(
+            symbol=sym,
+            signals=tuple(signals),
+            histories=histories,
+            estimates=estimates,
+        )
 
     def _evaluate_single(
         self,
@@ -408,7 +491,13 @@ class RegimeScanner:
         cfg: ScanConfig,
         ref_now: datetime,
         full_history: bool = False,
-    ) -> tuple[TickerSignal | None, tuple[pd.DatetimeIndex, RollingHurstResult] | None, str | None]:
+        history_tail_bars: int | None = None,
+    ) -> tuple[
+        TickerSignal | None,
+        tuple[pd.DatetimeIndex, RollingHurstResult] | None,
+        HurstResult | None,
+        str | None,
+    ]:
         spec = get_timeframe_spec(spec_label)
         window = cfg.window_override or spec.default_window
         min_n = min(spec.min_n, window)
@@ -422,7 +511,7 @@ class RegimeScanner:
 
         tf_df = resample_ohlcv(bars_df, spec.label, now=ref_now)
         if tf_df.empty:
-            return None, None, "no_closed_bars"
+            return None, None, None, "no_closed_bars"
 
         if spec.label == "1H":
             returns, ret_idx = extract_intraday_1h_returns(tf_df)
@@ -430,17 +519,17 @@ class RegimeScanner:
         else:
             clean = tf_df.dropna(subset=["Close"])
             if len(clean) < 2:
-                return None, None, "insufficient_bars"
+                return None, None, None, "insufficient_bars"
             closes = clean["Close"].to_numpy(dtype=np.float64)
             if np.any(closes <= 0.0) or np.any(~np.isfinite(closes)):
-                return None, None, "invalid_prices"
+                return None, None, None, "invalid_prices"
             returns = np.diff(np.log(closes))
             ret_idx = pd.DatetimeIndex(clean.index[1:])
             dq = assess_data_quality(clean, timeframe=spec.label, window_bars=window + 1)
 
         if len(returns) < window:
             if not cfg.force_short_window or len(returns) < min_n:
-                return None, None, f"insufficient_returns:{len(returns)}<{window}"
+                return None, None, None, f"insufficient_returns:{len(returns)}<{window}"
             eff_window = len(returns)
         else:
             eff_window = window
@@ -460,7 +549,12 @@ class RegimeScanner:
             force=cfg.force_short_window or spec.low_precision_default,
         )
 
-        tail_len = None if full_history else (cfg.replay_history_bars + spec.k_confirm)
+        if history_tail_bars is not None:
+            tail_len: int | None = history_tail_bars
+        elif full_history:
+            tail_len = None
+        else:
+            tail_len = cfg.replay_history_bars + spec.k_confirm
         rolling = compute_rolling_hurst(
             returns,
             window=eff_window,
@@ -554,7 +648,7 @@ class RegimeScanner:
             dq_flags=dq.flags,
             warnings=tuple(warns),
         )
-        return sig, (roll_dates, rolling), None
+        return sig, (roll_dates, rolling), est, None
 
     @staticmethod
     def _default_start_for_interval(

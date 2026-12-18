@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>BIST-HURST · Obsidian Quant Desk</title>
+  <link rel="stylesheet" href="/static/vendor/uplot/uPlot.min.css">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <div id="app" class="desk-shell">
+    <header id="topbar" class="topbar"></header>
+    <div id="cmdbar-wrap" class="cmdbar-wrap"></div>
+    <main id="workspace" class="workspace">
+      <section id="view-eqs" class="view view-eqs active">
+        <div id="eqs-left" class="pane pane-screener"></div>
+        <div id="eqs-gutter" class="splitter-gutter" role="separator" aria-orientation="vertical" tabindex="0"></div>
+        <div id="eqs-right" class="pane pane-inspector"></div>
+      </section>
+      <section id="view-map" class="view view-map"></section>
+      <section id="view-transitions" class="view view-transitions"></section>
+    </main>
+    <footer id="statusbar" class="statusbar"></footer>
+  </div>
+  <div id="help-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true"></div>
+  <script type="module" src="/static/js/app.js"></script>
+</body>
+</html>

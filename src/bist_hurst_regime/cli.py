@@ -334,6 +334,56 @@ def _cmd_universe(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_serve(args: argparse.Namespace) -> int:
+    host = args.host.strip()
+    is_loopback = host in ("127.0.0.1", "localhost", "::1")
+    if not is_loopback and not args.allow_remote:
+        print(
+            f"ERROR: Binding to non-loopback host '{host}' requires --allow-remote.",
+            file=sys.stderr,
+        )
+        return 2
+    if not is_loopback:
+        print(
+            f"WARNING: Serving bist-hurst-regime on '{host}:{args.port}' with --allow-remote. "
+            "No authentication is enabled; use only on trusted networks.",
+            file=sys.stderr,
+        )
+
+    try:
+        import uvicorn
+
+        from .scanner.store import HistoryStore
+        from .web import create_app
+    except ImportError as exc:
+        print(
+            f"ERROR: Web dependencies not installed ({exc}). "
+            "Install with: pip install 'bist-hurst-regime[web]'",
+            file=sys.stderr,
+        )
+        return 1
+
+    store = HistoryStore(args.db) if args.db else HistoryStore()
+    app = create_app(store=store, allow_remote=args.allow_remote)
+    url = f"http://{host}:{args.port}"
+    print(f"bist-hurst Obsidian Desk listening at {url} (Ctrl+C to stop)")
+
+    if not args.no_browser:
+        import threading
+        import webbrowser
+
+        def _open() -> None:
+            import time
+
+            time.sleep(0.8)
+            webbrowser.open(url)
+
+        threading.Thread(target=_open, daemon=True).start()
+
+    uvicorn.run(app, host=host, port=args.port, workers=1, log_level="warning")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="bist-hurst",
@@ -397,6 +447,19 @@ def build_parser() -> argparse.ArgumentParser:
     p_uni.add_argument("--index", default="XU100", help="Index for show (XU100, XU050, XU030)")
     p_uni.add_argument("--sector", default=None, help="Optional official sector code")
     p_uni.set_defaults(func=_cmd_universe)
+
+    # serve
+    p_srv = sub.add_parser("serve", help="Launch local Obsidian Desk web dashboard")
+    p_srv.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1)")
+    p_srv.add_argument("--port", type=int, default=8080, help="Bind port (default: 8080)")
+    p_srv.add_argument("--db", default=None, help="Optional custom SQLite history DB path")
+    p_srv.add_argument("--no-browser", action="store_true", help="Do not auto-open web browser")
+    p_srv.add_argument(
+        "--allow-remote",
+        action="store_true",
+        help="Allow binding to non-loopback hosts (disables TrustedHost local restriction)",
+    )
+    p_srv.set_defaults(func=_cmd_serve)
 
     return parser
 

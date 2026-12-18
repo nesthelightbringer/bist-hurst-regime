@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+import threading
+import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -23,6 +25,7 @@ class DiskBarCache:
         else:
             self.cache_dir = Path(cache_dir)
         self.cache_dir.mkdir(parents=True, exist_ok=True)
+        self._io_lock = threading.Lock()
 
     def _path_for(self, symbol: str, interval: str) -> Path:
         safe_sym = normalize_bist_symbol(symbol).replace("/", "_")
@@ -46,10 +49,18 @@ class DiskBarCache:
         if bars.df.empty:
             return
         path = self._path_for(bars.symbol, bars.interval)
-        tmp = path.with_suffix(".csv.tmp")
+        tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
         df = normalize_datetime_index(bars.df)
-        df.to_csv(tmp, index=True, date_format="%Y-%m-%d %H:%M:%S")
-        os.replace(tmp, path)
+        with self._io_lock:
+            df.to_csv(tmp, index=True, date_format="%Y-%m-%d %H:%M:%S")
+            for attempt in range(5):
+                try:
+                    os.replace(tmp, path)
+                    return
+                except PermissionError:
+                    if attempt == 4:
+                        raise
+                    time.sleep(0.02 * (attempt + 1))
 
 
 class CachedDataProvider:
