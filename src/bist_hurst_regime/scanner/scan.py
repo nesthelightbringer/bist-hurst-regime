@@ -30,7 +30,8 @@ from ..data.provider import Bars, DataProvider, ProviderUnavailableError, normal
 from ..data.quality import QualityLevel, assess_data_quality
 from ..data.resample import extract_intraday_1h_returns, resample_ohlcv
 from ..data.yahoo import YahooDataProvider
-from ..universe.loader import BENCHMARK_SYMBOL, load_universe
+from ..universe.loader import BENCHMARK_SYMBOL, is_official_index, load_universe
+from ..universe.updater import auto_refresh_universe
 from .config import ScanConfig, get_timeframe_spec
 from .store import HistoryStore
 
@@ -323,6 +324,34 @@ class RegimeScanner:
             uni_name = "CUSTOM"
             uni_as_of = ref_now.date().isoformat()
         else:
+            if (
+                self._raw_provider is None
+                and now is None
+                and cfg.auto_update_universe
+                and is_official_index(cfg.index)
+            ):
+                def _universe_hook(_detail: str) -> None:
+                    if progress_cb is not None:
+                        progress_cb(0, 0, "universe:refresh")
+
+                with fetch_hook(_universe_hook):
+                    upd = auto_refresh_universe(today=ref_now.date())
+                if upd.status == "failed":
+                    as_of = str(upd.table.meta.get("as_of", ""))
+                    warnings_all.append(f"universe_refresh_failed: using list as_of={as_of}")
+                elif upd.diff is not None and upd.diff.has_membership_changes:
+                    ordered_keys: list[str] = [
+                        k for k in ("XU100", "XU050", "XU030") if k in upd.diff.indices
+                    ]
+                    ordered_keys.extend(k for k in upd.diff.indices if k not in ordered_keys)
+                    parts = [
+                        f"{idx} +{len(upd.diff.indices[idx].added)}/-{len(upd.diff.indices[idx].removed)}"
+                        for idx in ordered_keys
+                        if upd.diff.indices[idx].added or upd.diff.indices[idx].removed
+                    ]
+                    as_of = str(upd.table.meta.get("as_of", ""))
+                    warnings_all.append(f"universe_updated: {', '.join(parts)} (as_of={as_of})")
+
             uni = load_universe(cfg.index, sector=cfg.sector, today=ref_now.date())
             symbols = uni.symbols
             uni_name = uni.name

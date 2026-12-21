@@ -43,12 +43,25 @@ let mapRightSvg = null;
 function renderStatusbar() {
   clear(statusbarEl);
   const meta = state.results ? state.results.meta : null;
+  const uni = state.universe;
+  const uniText =
+    uni && uni.as_of
+      ? `universe=${uni.as_of} (${uni.source_origin || "packaged"})`
+      : null;
   const leftText = state.statusMsg;
-  const rightText = meta
-    ? `scan=${meta.scan_id} · as_of=${meta.universe_as_of} · fdr_q=${meta.fdr_q} · Observer-only (not SPK advice)`
-    : "bist-hurst-regime · Local 127.0.0.1 · Observer-only (not SPK advice)";
+  const parts = [];
+  if (meta) {
+    parts.push(`scan=${meta.scan_id}`);
+    parts.push(uniText || `as_of=${meta.universe_as_of}`);
+    parts.push(`fdr_q=${meta.fdr_q}`);
+  } else {
+    parts.push("bist-hurst-regime");
+    if (uniText) parts.push(uniText);
+    parts.push("Local 127.0.0.1");
+  }
+  parts.push("Observer-only (not SPK advice)");
   statusbarEl.appendChild(h("span", null, leftText));
-  statusbarEl.appendChild(h("span", null, rightText));
+  statusbarEl.appendChild(h("span", null, parts.join(" · ")));
 }
 
 function renderMapTab() {
@@ -200,6 +213,12 @@ function startJobPolling(jobId) {
         jobPollTimer = null;
         if (st.state === "done") {
           setState({ statusMsg: `Scan ${st.scan_id} complete (${st.elapsed_s}s)` }, "status");
+          try {
+            const uni = await fetchUniverse();
+            setState({ universe: uni }, "all");
+          } catch {
+            // Preserve previously loaded universe if re-fetch fails
+          }
           const results = await refreshData();
           const warns =
             results && results.meta && Array.isArray(results.meta.warnings)

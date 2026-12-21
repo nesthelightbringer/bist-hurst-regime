@@ -64,6 +64,14 @@ export function renderTopbar(containerEl, { onStartScan, onGrab }) {
     midNodes.push(h("span", { class: "badge badge-stale", title: "Latest bar is older than most recent BIST session" }, "STALE"));
   }
 
+  const uni = state.universe;
+  if (uni && (uni.stale_warning || uni.refresh_due)) {
+    const uniTitle =
+      uni.stale_warning ||
+      `Universe list (as_of=${uni.as_of || "unknown"}) is due for refresh; run SCAN or bist-hurst universe update`;
+    midNodes.push(h("span", { class: "badge badge-stale", title: uniTitle }, "UNIVERSE STALE"));
+  }
+
   if (market && market.xu100_close !== null) {
     const chgCls = market.chg_pct > 0 ? "dir-up" : market.chg_pct < 0 ? "dir-down" : "dir-flat";
     midNodes.push(

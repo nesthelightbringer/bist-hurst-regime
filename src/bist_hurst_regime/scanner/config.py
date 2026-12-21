@@ -83,3 +83,4 @@ class ScanConfig:
     use_cache: bool = True
     save_history: bool = True
     force_short_window: bool = False
+    auto_update_universe: bool = True

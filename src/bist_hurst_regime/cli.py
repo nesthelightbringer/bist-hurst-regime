@@ -7,6 +7,7 @@ import json
 import math
 import sys
 from collections.abc import Sequence
+from datetime import date
 from pathlib import Path
 
 import pandas as pd
@@ -14,7 +15,13 @@ import pandas as pd
 from .core.estimate import estimate_hurst
 from .core.regime import Regime
 from .scanner import RegimeScanner, ScanConfig, ScanResult, export_csv, export_json
-from .universe import check_universe_integrity, load_universe
+from .universe.loader import (
+    check_universe_integrity,
+    load_active_table,
+    load_universe,
+    needs_universe_refresh,
+)
+from .universe.updater import UniverseUpdateError, update_universe
 from .validation import format_validation_markdown, run_validation_suite
 
 
@@ -137,6 +144,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         allow_experimental=args.experimental,
         use_cache=not args.no_cache,
         save_history=not args.no_save,
+        auto_update_universe=not args.no_universe_update,
     )
     scanner = RegimeScanner()
     result = scanner.run(cfg)
@@ -302,23 +310,161 @@ def _cmd_validate(args: argparse.Namespace) -> int:
 
 
 def _cmd_universe(args: argparse.Namespace) -> int:
+    today = date.today()
     if args.action == "check":
-        errors = check_universe_integrity()
-        uni = load_universe("XU100")
+        errors = check_universe_integrity(today=today)
+        u100 = load_universe("XU100", today=today)
+        u50 = load_universe("XU050", today=today)
+        u30 = load_universe("XU030", today=today)
+        table = load_active_table(today=today)
+        refresh_due = needs_universe_refresh(table.meta, today)
+        counts = {
+            "XU100": len(u100.symbols),
+            "XU050": len(u50.symbols),
+            "XU030": len(u30.symbols),
+        }
+        if args.as_json:
+            payload: dict[str, object] = {
+                "ok": len(errors) == 0,
+                "errors": errors,
+                "as_of": u100.as_of,
+                "period": u100.period,
+                "source_origin": u100.source_origin,
+                "counts": counts,
+                "stale_warning": u100.stale_warning,
+                "refresh_due": refresh_due,
+            }
+            print(json.dumps(payload, indent=2, ensure_ascii=False))
+            return 0 if not errors else 1
         if errors:
             for err in errors:
                 print(f"ERROR: {err}", file=sys.stderr)
             return 1
         print(
-            f"OK | XU100=100, XU050=50, XU030=30 (XU030 <= XU050 <= XU100) | "
-            f"as_of={uni.as_of} ({uni.period})"
+            f"OK | XU100={counts['XU100']}, XU050={counts['XU050']}, XU030={counts['XU030']} "
+            f"(XU030 <= XU050 <= XU100) | as_of={u100.as_of} ({u100.period}) | "
+            f"origin={u100.source_origin} | refresh_due={refresh_due}"
         )
-        if uni.stale_warning:
-            print(f"WARNING: {uni.stale_warning}")
+        if u100.stale_warning:
+            print(f"WARNING: {u100.stale_warning}")
         return 0
 
-    uni = load_universe(args.index, sector=args.sector)
-    print(f"Universe: {uni.name} | Count: {len(uni.symbols)} | as_of={uni.as_of} ({uni.period})")
+    if args.action == "update":
+        try:
+            res = update_universe(force=args.force, today=today)
+        except (UniverseUpdateError, OSError) as exc:
+            active = load_active_table(today=today)
+            active_as_of = str(active.meta.get("as_of", ""))
+            active_period = str(active.meta.get("period", ""))
+            if args.as_json:
+                fail_payload: dict[str, object] = {
+                    "status": "failed",
+                    "as_of": active_as_of,
+                    "period": active_period,
+                    "source_origin": active.origin,
+                    "diff": None,
+                    "notices": [],
+                    "error": str(exc),
+                }
+                print(json.dumps(fail_payload, indent=2, ensure_ascii=False))
+                return 1
+            print(
+                f"ERROR: Universe update failed: {exc}. "
+                f"Active list unchanged: {active.origin} as_of={active_as_of} ({active_period}).",
+                file=sys.stderr,
+            )
+            return 1
+
+        res_as_of = str(res.table.meta.get("as_of", ""))
+        res_period = str(res.table.meta.get("period", ""))
+        if args.as_json:
+            upd_payload: dict[str, object] = {
+                "status": res.status,
+                "as_of": res_as_of,
+                "period": res_period,
+                "source_origin": res.table.origin,
+                "diff": res.diff.to_dict() if res.diff is not None else None,
+                "notices": list(res.notices),
+                "error": res.error,
+            }
+            print(json.dumps(upd_payload, indent=2, ensure_ascii=False))
+            return 1 if res.status == "failed" else 0
+
+        if res.status == "failed":
+            print(
+                f"ERROR: Universe update failed: {res.error or 'unknown error'}. "
+                f"Active list unchanged: {res.table.origin} as_of={res_as_of} ({res_period}).",
+                file=sys.stderr,
+            )
+            return 1
+
+        if res.status == "fresh":
+            print(
+                f"Universe is up to date ({res.table.origin} as_of={res_as_of}, {res_period}). "
+                "Use --force to download anyway."
+            )
+            return 0
+
+        if res.status == "updated":
+            print(f"Universe updated: as_of={res_as_of} ({res_period}, origin={res.table.origin})")
+        else:
+            print(f"Universe {res.status}: as_of={res_as_of} ({res_period}, origin={res.table.origin})")
+
+        if res.diff is not None:
+            ordered_keys: list[str] = [
+                k for k in ("XU100", "XU050", "XU030") if k in res.diff.indices
+            ]
+            ordered_keys.extend(k for k in res.diff.indices if k not in ordered_keys)
+            for idx in ordered_keys:
+                idx_diff = res.diff.indices[idx]
+                tokens = [f"+{s}" for s in idx_diff.added] + [f"-{s}" for s in idx_diff.removed]
+                if tokens:
+                    print(f"{idx}: {', '.join(tokens)}")
+                else:
+                    print(f"{idx}: no changes")
+            if res.diff.sector_changes:
+                print("Sector changes:")
+                for sym, old_sec, new_sec in res.diff.sector_changes:
+                    print(f"  {sym}: {old_sec or '(none)'} -> {new_sec or '(none)'}")
+            if res.diff.name_changes:
+                print(f"Name changes: {', '.join(res.diff.name_changes)}")
+            if res.diff.period_change is not None:
+                old_p, new_p = res.diff.period_change
+                print(f"Period change: {old_p} -> {new_p}")
+        for notice in res.notices:
+            print(f"NOTICE: {notice}")
+        return 0
+
+    uni = load_universe(args.index, sector=args.sector, today=today)
+    if args.as_json:
+        show_payload: dict[str, object] = {
+            "name": uni.name,
+            "as_of": uni.as_of,
+            "period": uni.period,
+            "source_origin": uni.source_origin,
+            "source_url": uni.source_url,
+            "count": len(uni.symbols),
+            "stale_warning": uni.stale_warning,
+            "constituents": [
+                {
+                    "symbol": c.symbol,
+                    "name": c.name,
+                    "main_sector": c.main_sector,
+                    "sub_sector": c.sub_sector,
+                    "xu030": c.xu030,
+                    "xu050": c.xu050,
+                    "xu100": c.xu100,
+                }
+                for c in uni.constituents
+            ],
+        }
+        print(json.dumps(show_payload, indent=2, ensure_ascii=False))
+        return 0
+
+    print(
+        f"Universe: {uni.name} | Count: {len(uni.symbols)} | "
+        f"as_of={uni.as_of} ({uni.period}) | origin={uni.source_origin}"
+    )
     if uni.stale_warning:
         print(f"WARNING: {uni.stale_warning}")
     for c in uni.constituents:
@@ -404,6 +550,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_scan.add_argument("--experimental", action="store_true", help="Allow experimental 1H timeframe")
     p_scan.add_argument("--no-cache", action="store_true", help="Disable on-disk OHLCV cache")
     p_scan.add_argument("--no-save", action="store_true", help="Do not persist scan to SQLite history")
+    p_scan.add_argument(
+        "--no-universe-update",
+        action="store_true",
+        help="Disable automatic BIST universe refresh before scanning",
+    )
     p_scan.add_argument("--format", choices=["table", "json", "csv"], default="table")
     p_scan.add_argument("--out", default=None, help="Optional output file path (.csv or .json)")
     p_scan.set_defaults(func=_cmd_scan)
@@ -442,10 +593,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_val.set_defaults(func=_cmd_validate)
 
     # universe
-    p_uni = sub.add_parser("universe", help="Inspect or verify packaged official BIST index constituents")
-    p_uni.add_argument("action", choices=["show", "check"], help="Action to run")
+    p_uni = sub.add_parser(
+        "universe", help="Inspect, verify, or update official BIST index constituents"
+    )
+    p_uni.add_argument("action", choices=["show", "check", "update"], help="Action to run")
     p_uni.add_argument("--index", default="XU100", help="Index for show (XU100, XU050, XU030)")
     p_uni.add_argument("--sector", default=None, help="Optional official sector code")
+    p_uni.add_argument(
+        "--force", action="store_true", help="Force download during update even if fresh"
+    )
+    p_uni.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output")
     p_uni.set_defaults(func=_cmd_universe)
 
     # serve

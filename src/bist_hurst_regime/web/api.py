@@ -6,6 +6,8 @@ import re
 import threading
 from collections import OrderedDict
 from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import date
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Response, status
@@ -15,7 +17,13 @@ from ..data.provider import ProviderUnavailableError, normalize_bist_symbol
 from ..scanner.config import ScanConfig
 from ..scanner.scan import RegimeScanner
 from ..scanner.store import HistoryStore
-from ..universe.loader import BENCHMARK_SYMBOL, Universe, load_universe
+from ..universe.loader import (
+    BENCHMARK_SYMBOL,
+    Universe,
+    load_universe,
+    needs_universe_refresh,
+    universe_cache_dir,
+)
 from .jobs import FETCH_LOCK, JobStore
 from .market import read_cached_market_snapshot
 from .schemas import ScanRequest, TimeframeEnum
@@ -51,6 +59,85 @@ class _TickerLRUCache:
             self._data.clear()
 
 
+@dataclass(frozen=True)
+class _UniverseSnapshot:
+    """Immutable per-request view of the active universe and derived allowlists."""
+
+    universe: Universe
+    allowed_symbols: frozenset[str]
+    allowed_sectors: frozenset[str]
+    refresh_due: bool
+
+
+def _today() -> date:
+    return date.today()
+
+
+def _build_snapshot(uni: Universe, *, today: date) -> _UniverseSnapshot:
+    allowed_symbols = frozenset(uni.symbols) | {BENCHMARK_SYMBOL}
+    allowed_sectors = frozenset(
+        s
+        for c in uni.constituents
+        for s in (c.main_sector, c.sub_sector)
+        if s
+    )
+    refresh_due = needs_universe_refresh({"as_of": uni.as_of}, today)
+    return _UniverseSnapshot(
+        universe=uni,
+        allowed_symbols=allowed_symbols,
+        allowed_sectors=allowed_sectors,
+        refresh_due=refresh_due,
+    )
+
+
+def _local_metadata_signature(today: date) -> tuple[date, str, int | None, int | None, int | None]:
+    meta_path = universe_cache_dir() / "metadata.json"
+    try:
+        st = meta_path.stat()
+        return (today, str(meta_path), st.st_mtime_ns, st.st_size, st.st_ino)
+    except OSError:
+        return (today, str(meta_path), None, None, None)
+
+
+class _UniverseHolder:
+    """Lock-protected holder that reloads the active universe when local metadata or date changes."""
+
+    def __init__(self, pinned: Universe | None = None) -> None:
+        self._lock = threading.Lock()
+        self._pinned = pinned
+        self._key: tuple[object, ...] | None = None
+        self._snapshot: _UniverseSnapshot | None = None
+        if pinned is not None:
+            today = _today()
+            self._snapshot = _build_snapshot(pinned, today=today)
+            self._key = ("pinned", today)
+
+    def current(self) -> _UniverseSnapshot:
+        today = _today()
+        if self._pinned is not None:
+            key: tuple[object, ...] = ("pinned", today)
+            with self._lock:
+                if self._snapshot is not None and self._key == key:
+                    return self._snapshot
+                snap = _build_snapshot(self._pinned, today=today)
+                self._snapshot = snap
+                self._key = key
+                return snap
+
+        sig = _local_metadata_signature(today)
+        with self._lock:
+            if self._snapshot is not None and self._key == sig:
+                return self._snapshot
+            sig_locked = _local_metadata_signature(today)
+            if self._snapshot is not None and self._key == sig_locked:
+                return self._snapshot
+            uni = load_universe("XU100", today=today)
+            snap = _build_snapshot(uni, today=today)
+            self._snapshot = snap
+            self._key = sig_locked
+            return snap
+
+
 def build_api_router(
     *,
     scanner_factory: Callable[[], RegimeScanner],
@@ -60,14 +147,7 @@ def build_api_router(
 ) -> tuple[APIRouter, JobStore]:
     """Create the ``/api`` router and its backing ``JobStore``."""
     router = APIRouter(prefix="/api")
-    uni = universe or load_universe("XU100")
-    allowed_symbols = set(uni.symbols) | {BENCHMARK_SYMBOL}
-    allowed_sectors = {
-        s
-        for c in uni.constituents
-        for s in (c.main_sector, c.sub_sector)
-        if s
-    }
+    universe_holder = _UniverseHolder(pinned=universe)
 
     ticker_cache = _TickerLRUCache(maxsize=64)
     job_store = JobStore(
@@ -77,6 +157,8 @@ def build_api_router(
 
     @router.get("/universe")
     def get_universe() -> dict[str, Any]:
+        snap = universe_holder.current()
+        uni = snap.universe
         sectors: dict[str, dict[str, list[str]]] = {}
         for c in uni.constituents:
             m = c.main_sector or "OTHER"
@@ -88,7 +170,9 @@ def build_api_router(
                 "as_of": uni.as_of,
                 "period": uni.period,
                 "benchmark": uni.benchmark,
+                "source_origin": uni.source_origin,
                 "stale_warning": uni.stale_warning,
+                "refresh_due": snap.refresh_due,
                 "sectors": sectors,
                 "constituents": [
                     {
@@ -112,8 +196,9 @@ def build_api_router(
         result = store.latest_scan() if scan_id == "latest" else store.load_scan(scan_id)
         if result is None:
             return Response(status_code=status.HTTP_204_NO_CONTENT)
+        snap = universe_holder.current()
         market = read_cached_market_snapshot(cache)
-        return build_results_payload(result, universe=uni, market=market)
+        return build_results_payload(result, universe=snap.universe, market=market)
 
     @router.get("/history")
     def get_history(
@@ -124,8 +209,9 @@ def build_api_router(
         if symbol is not None:
             if not _SYMBOL_RE.match(symbol):
                 raise HTTPException(status_code=422, detail="Invalid symbol format")
+            snap = universe_holder.current()
             norm_sym = normalize_bist_symbol(symbol)
-            if norm_sym not in allowed_symbols:
+            if norm_sym not in snap.allowed_symbols:
                 raise HTTPException(status_code=404, detail=f"Symbol '{norm_sym}' not in universe")
 
         scans = store.list_scans(limit=limit)
@@ -136,8 +222,9 @@ def build_api_router(
     def start_scan(req: ScanRequest) -> dict[str, Any]:
         sector_val: str | None = None
         if req.sector is not None and req.sector.strip():
+            snap = universe_holder.current()
             sec = req.sector.strip().upper()
-            if sec not in allowed_sectors:
+            if sec not in snap.allowed_sectors:
                 raise HTTPException(status_code=422, detail=f"Unknown BIST sector '{sec}'")
             sector_val = sec
 
@@ -188,8 +275,9 @@ def build_api_router(
     ) -> dict[str, Any]:
         if not _SYMBOL_RE.match(sym):
             raise HTTPException(status_code=422, detail="Invalid ticker symbol format")
+        snap = universe_holder.current()
         norm_sym = normalize_bist_symbol(sym)
-        if norm_sym not in allowed_symbols:
+        if norm_sym not in snap.allowed_symbols:
             raise HTTPException(status_code=404, detail=f"Symbol '{norm_sym}' not in universe")
 
         raw_tfs = [t.strip().upper() for t in tf.split(",") if t.strip()]
@@ -205,7 +293,15 @@ def build_api_router(
         tf_tuple = tuple(dict.fromkeys(raw_tfs))
         latest = store.latest_scan()
         scan_anchor = latest.scan_id if latest is not None else "none"
-        cache_key = (norm_sym, tf_tuple, bars, experimental, null_mode, scan_anchor)
+        cache_key = (
+            norm_sym,
+            tf_tuple,
+            bars,
+            experimental,
+            null_mode,
+            scan_anchor,
+            snap.universe.as_of,
+        )
         cached = ticker_cache.get(cache_key)
         if cached is not None:
             return cached
@@ -238,7 +334,7 @@ def build_api_router(
             if locked:
                 FETCH_LOCK.release()
 
-        payload = build_ticker_payload(profile, universe=uni)
+        payload = build_ticker_payload(profile, universe=snap.universe)
         if locked and not profile.warnings:
             ticker_cache.set(cache_key, payload)
         return payload
