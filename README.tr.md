@@ -3,6 +3,7 @@
 [![Python](https://img.shields.io/badge/python-3.10%2B-3776AB)](pyproject.toml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-22C58B)](LICENSE)
 [![Doğrulama](https://img.shields.io/badge/do%C4%9Frulama-Davies--Harte%20MC%20PASS-E59A2B)](docs/validation.md)
+[![CI](https://github.com/nesthelightbringer/bist-hurst-regime/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/nesthelightbringer/bist-hurst-regime/actions/workflows/ci.yml)
 
 > **BIST100** hisseleri için istatistiksel olarak kalibre edilmiş Hurst üssü rejim tespit motoru — **DFA-1**, **Anis–Lloyd R/S**, **GHE**, **Wild bootstrap**, **Benjamini–Hochberg FDR**, **durumsuz Schmitt histerezis** ve sıfır-build yerel **Obsidian Desk** arayüzü.
 

@@ -3,7 +3,7 @@
 [![Python](https://img.shields.io/badge/python-3.10%2B-3776AB)](pyproject.toml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-22C58B)](LICENSE)
 [![Validation](https://img.shields.io/badge/validation-Davies--Harte%20MC%20PASS-E59A2B)](docs/validation.md)
-[![CI](https://img.shields.io/badge/CI-offline%20%2859%20fast%20tests%29-4C8EDA)](.github/workflows/ci.yml)
+[![CI](https://github.com/nesthelightbringer/bist-hurst-regime/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/nesthelightbringer/bist-hurst-regime/actions/workflows/ci.yml)
 
 > Statistically calibrated Hurst exponent regime detection engine for **BIST100** equities — **DFA-1**, **Anis–Lloyd R/S**, **GHE**, **Wild bootstrap**, **Benjamini–Hochberg FDR**, **stateless Schmitt hysteresis**, and a zero-build local **Obsidian Desk** dashboard.
 
