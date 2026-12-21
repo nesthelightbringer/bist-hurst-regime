@@ -35,7 +35,7 @@ Naive Hurst exponent scanners on short financial windows (e.g., classic R/S with
   - Ticker-level **Wild (Rademacher sign-flip) bootstrap** preserving BIST volatility clustering and fat tails (`|r_t|`) while testing directional memory.
   - Cross-sectional **Benjamini–Hochberg FDR** ($q = 0.10$) across all scanned `(symbol, timeframe)` pairs.
 - **Stateless Schmitt-trigger hysteresis:** Deterministically replayed over trailing closed BIST bars (`Europe/Istanbul`, `18:15 IST` cutoff), eliminating whipsaw flips and state-file drift.
-- **Official BIST100 universe (`XU100`, `XU050`, `XU030`):** Built directly from Borsa İstanbul's official equity index constituent file with official BIST sector codes (`XUSIN`, `XUMAL`, `XUHIZ`, `XUTEK`, `XBANK`, `XHOLD`, …) and >100-day staleness warnings.
+- **Official BIST100 universe (`XU100`, `XU050`, `XU030`):** Built directly from Borsa İstanbul's official equity index constituent file with official BIST sector codes (`XUSIN`, `XUMAL`, `XUHIZ`, `XUTEK`, `XBANK`, `XHOLD`, …), automatic refresh on quarterly index reviews or after 30 days (cached locally for both git and wheel installs; opt out via `--no-universe-update` or refresh on demand with `bist-hurst universe update`), and >100-day staleness warnings.
 - **BIST-aware Data Quality (DQ) gate & clone guard:** Drops unclosed bars, flags stale series and suspected unadjusted corporate actions (respecting the March 2020 `±20% → ±10%` BIST price limit change), and raises `DataIntegrityError` if any two symbols share hash-identical close series.
 
 > **Statistical Reality Check:** At $N = 250$ daily returns, the null standard error of DFA-1 is $\sigma_0 \approx 0.079$. On the `2026-12-18` `XU100` daily scan, **94/100** stocks classify as `NO_MEMORY` (including `THYAO` and `ASELS`), `2` as `ANTI_PERSISTENT`, and `4` are DQ-quarantined (`INSUFFICIENT`). **That is the statistically honest result.**
@@ -69,14 +69,19 @@ Optional extras:
 ### CLI
 
 ```bash
-# Verify official BIST100 / XU050 / XU030 universe integrity
+# Verify official BIST100 / XU050 / XU030 universe integrity (use --json for machine output)
 bist-hurst universe check
+
+# Manually refresh official constituents from Borsa İstanbul (works from git or wheel installs)
+bist-hurst universe update
 
 # Run synthetic Davies-Harte Monte Carlo validation benchmark (offline)
 bist-hurst validate --quick
 
 # Scan official BIST100 on Daily (N=250) and Weekly (N=156) closed bars
+# (auto-refreshes constituents on new quarter / >=30d; pass --no-universe-update to skip)
 bist-hurst scan --index XU100 --tf D,W
+bist-hurst scan --index XU100 --tf D,W --no-universe-update
 
 # Multi-timeframe profiles & rolling H* history for THYAO and ASELS
 bist-hurst ticker THYAO --tf D,W,M --history

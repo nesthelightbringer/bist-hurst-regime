@@ -35,7 +35,7 @@ Klasik R/S analizinin kısa pencerelerde ($N=125$, `ddof=1`) ve sabit `0.40 / 0.
   - BIST'e özgü volatilite kümelenmesini ve kalın kuyrukları koruyan hisse bazlı **Wild (işaret çevirme) bootstrap** testi.
   - Tarama geneli **Benjamini–Hochberg FDR** ($q = 0.10$).
 - **Durumsuz Schmitt-tetikleyici histerezis:** Son kapanmış BIST barları (`Europe/Istanbul`, `18:15` kapanış eşiği) üzerinde deterministik tekrar oynatma; whipsaw ve durum dosyası kayması yok.
-- **Resmî BIST100 evreni (`XU100`, `XU050`, `XU030`):** Doğrudan Borsa İstanbul resmî endeks bileşen listesinden (`scripts/update_universe.py`), resmî ana/alt sektör kodları (`XUSIN`, `XUMAL`, `XUHIZ`, `XUTEK`, `XBANK`, `XHOLD`, …) ve >100 gün bayatlık uyarısı ile.
+- **Resmî BIST100 evreni (`XU100`, `XU050`, `XU030`):** Doğrudan Borsa İstanbul resmî endeks bileşen listesinden, resmî ana/alt sektör kodları (`XUSIN`, `XUMAL`, `XUHIZ`, `XUTEK`, `XBANK`, `XHOLD`, …), çeyreklik dönem geçişlerinde veya 30 günde bir otomatik bileşen güncellemesi (git ve wheel kurulumlarında yerel önbellekle; `bist-hurst universe update` ile anında güncelleme, `--no-universe-update` ile devre dışı bırakma) ve >100 gün bayatlık uyarısı ile.
 - **BIST Veri Kalitesi (DQ) kapısı & klon koruması:** Kapanmamış barları eler, bayat veriyi ve olası düzeltilmemiş sermaye artırımlarını (Mart 2020 `±%20 → ±%10` marj değişimini dikkate alarak) işaretler; özdeş kapanış serisi yakalarsa `DataIntegrityError` fırlatır.
 
 > **Gerçekçi Beklenti:** $N=250$ günlük getiride DFA-1'in null standart hatası $\sigma_0 \approx 0.079$'dur. `2026-12-18` resmî `XU100` günlük taramasında **94/100** hisse (`THYAO` ve `ASELS` dahil) `NO_MEMORY`, `2` hisse `ANTI_PERSISTENT` çıkmış, `4` hisse ise DQ kapısında karantinaya alınmıştır (`INSUFFICIENT`). **İstatistiksel olarak dürüst sonuç budur.**
@@ -51,14 +51,19 @@ pip install -e ".[all]"
 ```
 
 ```bash
-# Resmî XU100 / XU050 / XU030 bütünlüğünü doğrula
+# Resmî XU100 / XU050 / XU030 bütünlüğünü doğrula (--json ile makine çıktısı)
 bist-hurst universe check
+
+# Resmî bileşen listesini Borsa İstanbul'dan manuel güncelle (git ve wheel kurulumlarında çalışır)
+bist-hurst universe update
 
 # Sentetik Davies-Harte Monte Carlo doğrulama paketini çalıştır (çevrimdışı)
 bist-hurst validate --quick
 
 # Resmî BIST100 taraması (Günlük N=250 + Haftalık N=156, kapanmış barlar)
+# (çeyrek geçişinde / >=30 günde otomatik günceller; kapatmak için --no-universe-update)
 bist-hurst scan --index XU100 --tf D,W
+bist-hurst scan --index XU100 --tf D,W --no-universe-update
 
 # THYAO ve ASELS çoklu zaman dilimi profili ve rolling H* geçmişi
 bist-hurst ticker THYAO --tf D,W,M --history

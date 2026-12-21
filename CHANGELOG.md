@@ -8,6 +8,19 @@ All notable changes to `bist-hurst-regime` are documented in this file.
 - VİOP single-stock futures support (continuous-contract roll handling, expiry-aware DQ gate, spot–futures H* divergence).
 - Short-range vs. long-range memory separation (Lo modified R/S and Local Whittle / GPH estimators).
 
+## [0.1.2] - 2026-12-22
+
+### Added
+- **#6 — Automatic BIST index constituent updates on quarterly reviews and interim changes:**
+  - Added an offline-first universe loader and validated user-local cache (`universe/loader.py`, `universe/updater.py`): `load_universe()` never accesses the network, prefers the newer valid table between packaged data and the local cache (`BIST_HURST_UNIVERSE_DIR` or platform cache directory), rejects corrupt/partial/hash-mismatched/far-future (>21 days) local tables, and writes LF-only CSV+JSON files atomically with Windows `PermissionError` retries.
+  - Added automatic scan-time refresh (`scanner/scan.py`) when a new calendar quarter starts or the active list is at least 30 days old, bounded to ~8 s with cooperative 1 s cancellation (`fetch_control`), a 24-hour failure cooldown with non-fatal scan warnings, and strict opt-out for custom providers, custom symbols, custom universe files, and injected clocks.
+  - Added `bist-hurst universe update [--force]` (works from both git and wheel installs and reports added/removed tickers, sector changes, and notices), `bist-hurst universe check --json` (exposing `as_of`, `period`, `source_origin`, integrity errors, counts, `stale_warning`, and `refresh_due`), and `bist-hurst scan --no-universe-update`.
+  - Updated the Obsidian Desk web API and UI (`web/api.py`, `web/static/js/app.js`, `web/static/js/topbar.js`) with a lock-protected live universe holder that picks up refreshed constituents without a server restart, keys the ticker cache on `as_of`, adds `source_origin` and `refresh_due` to `GET /api/universe`, and renders universe origin plus a `UNIVERSE STALE` badge.
+  - Added `.github/workflows/update-universe.yml` to check Borsa İstanbul during quarterly review windows (`Jan/Apr/Jul/Oct 1–5`) and monthly interim checks (`15th`), run the full offline test suite, and open or update one PR from `automation/universe-update` only when constituents, names, sectors, or the quarter change.
+
+### Fixed
+- **#6 — Dead BIST sub-sector mappings and CSV line endings:** Replaced obsolete sector codes (`XILET` → `XILTM` for `TCELL`/`TTKOM`, `XARAC` → `XAKUR` for `ISMEN`), added `XGSYO` and `XYORT`, preserved previous sector assignments with notices when upstream codes are unknown or renamed, and forced LF line endings in generated universe CSVs.
+
 ## [0.1.1] - 2026-12-21
 
 ### Fixed

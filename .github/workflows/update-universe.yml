@@ -1,0 +1,56 @@
+name: Update BIST universe
+on:
+  schedule:
+    - cron: "17 6 1-5 1,4,7,10 *"   # quarterly review window
+    - cron: "17 6 15 * *"           # monthly interim check
+  workflow_dispatch:
+permissions:
+  contents: write
+  pull-requests: write
+concurrency:
+  group: update-universe
+  cancel-in-progress: false
+jobs:
+  update:
+    if: github.repository == 'nesthelightbringer/bist-hurst-regime'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      DATA_DIR: src/bist_hurst_regime/universe/data
+      BRANCH: automation/universe-update
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev,cli,web]"
+      - run: python scripts/update_universe.py --summary "$RUNNER_TEMP/universe.md"
+      - id: diff
+        run: |
+          if git diff --quiet -- "$DATA_DIR"; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.diff.outputs.changed == 'true'
+        run: pytest -m "not network and not slow"
+      - if: steps.diff.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -C "$BRANCH"
+          git add -- "$DATA_DIR"
+          git commit -m "data: refresh BIST index constituents"
+          git push --force origin "$BRANCH"
+          pr=$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty')
+          if [ -n "$pr" ]; then
+            gh pr edit "$pr" --body-file "$RUNNER_TEMP/universe.md"
+          else
+            gh pr create --base main --head "$BRANCH" \
+              --title "data: refresh BIST index constituents" \
+              --body-file "$RUNNER_TEMP/universe.md"
+          fi
