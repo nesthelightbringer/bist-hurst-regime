@@ -130,6 +130,11 @@ class JobStore:
             return job.to_status_dict()
 
     def shutdown(self) -> None:
+        with self._lock:
+            if self._active_job_id is not None:
+                active = self._jobs.get(self._active_job_id)
+                if active is not None and active.state in ("queued", "running"):
+                    active.cancel_requested = True
         self._executor.shutdown(wait=False, cancel_futures=True)
 
     def _run_job(self, job_id: str, cfg: ScanConfig, now: datetime | None) -> None:
@@ -159,8 +164,12 @@ class JobStore:
 
         try:
             scanner = self._scanner_factory()
-            with FETCH_LOCK:
+            while not FETCH_LOCK.acquire(timeout=0.25):
+                progress_cb(0, 0, "waiting:data")
+            try:
                 result = scanner.run(cfg, now=now, progress_cb=progress_cb)
+            finally:
+                FETCH_LOCK.release()
             with self._lock:
                 j = self._jobs.get(job_id)
                 if j is not None:

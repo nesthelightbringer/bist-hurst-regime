@@ -25,7 +25,8 @@ from ..core.regime import (
 from ..core.rolling import RollingHurstResult, compute_rolling_hurst
 from ..data.cache import CachedDataProvider, DiskBarCache
 from ..data.calendar import now_istanbul
-from ..data.provider import Bars, DataProvider, normalize_bist_symbol
+from ..data.fetch_control import fetch_hook
+from ..data.provider import Bars, DataProvider, ProviderUnavailableError, normalize_bist_symbol
 from ..data.quality import QualityLevel, assess_data_quality
 from ..data.resample import extract_intraday_1h_returns, resample_ohlcv
 from ..data.yahoo import YahooDataProvider
@@ -36,6 +37,20 @@ from .store import HistoryStore
 
 class ScanCancelledError(RuntimeError):
     """Raised by a progress callback to cooperatively cancel an in-flight scan."""
+
+
+class _OfflineProvider:
+    """Stub provider that always raises ``ProviderUnavailableError`` to trigger cache fallback."""
+
+    def fetch_batch(
+        self,
+        symbols: list[str],
+        *,
+        interval: str = "1d",
+        start: str | None = None,
+        end: str | None = None,
+    ) -> dict[str, Bars]:
+        raise ProviderUnavailableError("Market data fetch skipped (offline cache mode)")
 
 
 def _clean_float(v: float | None) -> float | None:
@@ -214,6 +229,7 @@ class TickerProfile:
     signals: tuple[TickerSignal, ...]
     histories: dict[str, tuple[pd.DatetimeIndex, RollingHurstResult]]
     estimates: dict[str, HurstResult] = field(default_factory=dict)
+    warnings: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -266,7 +282,13 @@ class RegimeScanner:
         self._store = store
         self._cache = cache
 
-    def _get_provider(self, use_cache: bool) -> DataProvider:
+    def _get_provider(self, use_cache: bool, *, offline: bool = False) -> DataProvider:
+        if offline:
+            if not use_cache or self._raw_provider is not None:
+                raise ProviderUnavailableError(
+                    "Offline cache fallback requires disk cache without a custom provider"
+                )
+            return CachedDataProvider(_OfflineProvider(), cache=self._cache)
         base: DataProvider = self._raw_provider if self._raw_provider is not None else YahooDataProvider()
         if use_cache and self._raw_provider is None:
             return CachedDataProvider(base, cache=self._cache)
@@ -317,12 +339,36 @@ class RegimeScanner:
         if BENCHMARK_SYMBOL not in fetch_syms:
             fetch_syms.append(BENCHMARK_SYMBOL)
 
+        def _make_fetch_hook(iv_label: str) -> Callable[[str], None]:
+            last_detail = ""
+
+            def _hook(detail: str) -> None:
+                nonlocal last_detail
+                if detail:
+                    last_detail = detail
+                if progress_cb is not None:
+                    phase = f"fetch:{iv_label} {last_detail}" if last_detail else f"fetch:{iv_label}"
+                    progress_cb(done_units, total_units, phase)
+
+            return _hook
+
         bars_by_interval: dict[str, dict[str, Bars]] = {}
         for iv in needed_intervals:
             if progress_cb is not None:
                 progress_cb(done_units, total_units, f"fetch:{iv}")
             start_str = self._default_start_for_interval(iv, ref_now)
-            bars_by_interval[iv] = provider.fetch_batch(fetch_syms, interval=iv, start=start_str)
+            with fetch_hook(_make_fetch_hook(iv)):
+                bars_by_interval[iv] = provider.fetch_batch(fetch_syms, interval=iv, start=start_str)
+            warnings_all.extend(getattr(provider, "last_warnings", ()))
+
+        if symbols and not any(
+            (b := iv_map.get(sym)) is not None and not b.df.empty
+            for iv_map in bars_by_interval.values()
+            for sym in symbols
+        ):
+            raise ProviderUnavailableError(
+                "Market data provider returned no bars for any requested symbol"
+            )
 
         raw_signals: list[TickerSignal] = []
         skipped: list[tuple[str, str, str]] = []
@@ -419,6 +465,7 @@ class RegimeScanner:
         config: ScanConfig | None = None,
         now: datetime | None = None,
         tail_bars: int | None = None,
+        offline: bool = False,
     ) -> TickerProfile:
         """Deep multi-timeframe profile for a single ticker with rolling history."""
         sym = normalize_bist_symbol(symbol)
@@ -435,12 +482,23 @@ class RegimeScanner:
                 )
             tf_specs.append(spec)
 
-        provider = self._get_provider(cfg.use_cache)
+        warnings_all: list[str] = []
+        provider = self._get_provider(cfg.use_cache, offline=offline)
         needed_intervals = sorted({s.base_interval for s in tf_specs})
         bars_by_iv: dict[str, dict[str, Bars]] = {}
         for iv in needed_intervals:
             start_str = self._default_start_for_interval(iv, ref_now, long_history=True)
             bars_by_iv[iv] = provider.fetch_batch([sym, BENCHMARK_SYMBOL], interval=iv, start=start_str)
+            warnings_all.extend(getattr(provider, "last_warnings", ()))
+
+        has_sym_bars = any(
+            (b := iv_map.get(sym)) is not None and not b.df.empty
+            for iv_map in bars_by_iv.values()
+        )
+        if not has_sym_bars:
+            if offline or any(w.startswith("stale_cache:") for w in warnings_all):
+                raise ProviderUnavailableError(f"No cached data available for {sym}")
+            raise ProviderUnavailableError(f"Market data provider returned no data for {sym}")
 
         signals: list[TickerSignal] = []
         histories: dict[str, tuple[pd.DatetimeIndex, RollingHurstResult]] = {}
@@ -479,6 +537,7 @@ class RegimeScanner:
             signals=tuple(signals),
             histories=histories,
             estimates=estimates,
+            warnings=tuple(warnings_all),
         )
 
     def _evaluate_single(

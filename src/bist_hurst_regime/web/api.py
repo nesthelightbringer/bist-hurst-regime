@@ -11,7 +11,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Query, Response, status
 
 from ..data.cache import DiskBarCache
-from ..data.provider import normalize_bist_symbol
+from ..data.provider import ProviderUnavailableError, normalize_bist_symbol
 from ..scanner.config import ScanConfig
 from ..scanner.scan import RegimeScanner
 from ..scanner.store import HistoryStore
@@ -219,16 +219,28 @@ def build_api_router(
             save_history=False,
         )
         scanner = scanner_factory()
-        with FETCH_LOCK:
+        locked = FETCH_LOCK.acquire(timeout=1.0)
+        try:
             profile = scanner.analyze_ticker(
                 norm_sym,
                 timeframes=tf_tuple,
                 config=cfg,
                 tail_bars=bars,
+                offline=not locked,
             )
+        except ProviderUnavailableError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Market data temporarily unavailable",
+                headers={"Retry-After": "5"},
+            ) from exc
+        finally:
+            if locked:
+                FETCH_LOCK.release()
 
         payload = build_ticker_payload(profile, universe=uni)
-        ticker_cache.set(cache_key, payload)
+        if locked and not profile.warnings:
+            ticker_cache.set(cache_key, payload)
         return payload
 
     return router, job_store

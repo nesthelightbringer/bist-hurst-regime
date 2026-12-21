@@ -182,8 +182,10 @@ async function refreshData() {
     if (state.selectedSymbol) {
       loadTickerDebounced(state.selectedSymbol);
     }
+    return results;
   } catch (err) {
     setState({ statusMsg: `Refresh failed: ${err.message}` }, "status");
+    return null;
   }
 }
 
@@ -198,7 +200,21 @@ function startJobPolling(jobId) {
         jobPollTimer = null;
         if (st.state === "done") {
           setState({ statusMsg: `Scan ${st.scan_id} complete (${st.elapsed_s}s)` }, "status");
-          await refreshData();
+          const results = await refreshData();
+          const warns =
+            results && results.meta && Array.isArray(results.meta.warnings)
+              ? results.meta.warnings
+              : [];
+          if (warns.length > 0) {
+            setState(
+              { statusMsg: `Scan ${st.scan_id} complete (${st.elapsed_s}s) · ${warns.join(" · ")}` },
+              "status"
+            );
+          }
+        } else if (st.state === "failed") {
+          setState({ statusMsg: `Scan failed: ${st.error || "unknown error"}` }, "status");
+        } else if (st.state === "cancelled") {
+          setState({ statusMsg: `Scan cancelled (${st.elapsed_s}s)` }, "status");
         }
       }
     } catch {
