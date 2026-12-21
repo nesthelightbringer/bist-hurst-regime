@@ -14,6 +14,10 @@ class DataIntegrityError(RuntimeError):
     """Raised when fetched data violates integrity invariants (e.g. cloned series)."""
 
 
+class ProviderUnavailableError(RuntimeError):
+    """Raised when an upstream market data provider is unreachable or tripped."""
+
+
 @dataclass(frozen=True)
 class Bars:
     """Normalized OHLCV bar container for a single symbol and base interval."""
