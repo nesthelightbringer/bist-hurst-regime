@@ -397,14 +397,14 @@ def local_whittle_batch(paths: FloatArray, *, m: int | None = None) -> tuple[Flo
 
     if np.any(interior):
         p_int = p_valid[interior]
-        lo = np.full(int(np.sum(interior)), -_LW_BOUND, dtype=np.float64)
-        hi = np.full(int(np.sum(interior)), _LW_BOUND, dtype=np.float64)
+        lo: FloatArray = np.full(int(np.sum(interior)), -_LW_BOUND, dtype=np.float64)
+        hi: FloatArray = np.full(int(np.sum(interior)), _LW_BOUND, dtype=np.float64)
         for _ in range(_LW_BISECT_STEPS):
             mid = 0.5 * (lo + hi)
             g_mid = _lw_score_batch(mid, ell, p_int)
             neg = g_mid < 0.0
-            lo = np.where(neg, mid, lo)
-            hi = np.where(neg, hi, mid)
+            lo = np.asarray(np.where(neg, mid, lo), dtype=np.float64)
+            hi = np.asarray(np.where(neg, hi, mid), dtype=np.float64)
         d_valid[interior] = 0.5 * (lo + hi)
 
     finite_indices = np.flatnonzero(finite_mask)
