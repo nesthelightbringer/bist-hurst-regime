@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from .core.estimate import HurstResult, estimate_hurst
+from .core.lo_rs import LoRSResult, estimate_lo_rs
 from .core.regime import Confidence, HysteresisConfig, Regime
+from .core.spectral import SpectralResult, estimate_gph, estimate_local_whittle
 from .scanner import (
     HistoryStore,
     RegimeScanner,
@@ -22,16 +24,21 @@ __all__ = [
     "HistoryStore",
     "HurstResult",
     "HysteresisConfig",
+    "LoRSResult",
     "Regime",
     "RegimeScanner",
     "ScanConfig",
     "ScanResult",
+    "SpectralResult",
     "TickerProfile",
     "TickerSignal",
     "Transition",
     "Universe",
     "__version__",
     "check_universe_integrity",
+    "estimate_gph",
     "estimate_hurst",
+    "estimate_lo_rs",
+    "estimate_local_whittle",
     "load_universe",
 ]

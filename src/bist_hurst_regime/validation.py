@@ -5,14 +5,17 @@ Used both by ``bist-hurst validate`` and ``tests/validation/test_synthetic_valid
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 import numpy as np
 
 from .core.dfa import dfa1_batch
+from .core.lo_rs import lo_rs_batch
 from .core.null import default_min_scale, lookup_gaussian_null, wild_bootstrap_test
 from .core.regime import HysteresisConfig, raw_regime_signal
 from .core.rs import rs_anis_lloyd_batch
+from .core.spectral import gph_batch, local_whittle_batch
 from .synthetic import (
     generate_ar1,
     generate_fgn,
@@ -265,5 +268,166 @@ def format_validation_markdown(rows: list[ValidationRow]) -> str:
             f"| {r.scenario} | {r.n} | {r.m} | {th} | {r.mean_h_corr:.4f} | {bias} | {rmse} | "
             f"{r.sd_h:.4f} | {r.persistent_rate:.1%} | {r.anti_persistent_rate:.1%} | "
             f"{r.false_positive_rate:.1%} | {st} | {r.note} |"
+        )
+    return "\n".join(lines)
+
+
+_Z_0975 = 1.959963984540054
+
+
+@dataclass(frozen=True)
+class MemoryValidationRow:
+    """Single cell of the short- vs long-memory diagnostic validation suite."""
+
+    scenario: str
+    n: int
+    m: int
+    true_d: float | None
+    classical_rs_rate: float
+    lo_rate: float
+    al_rs_rate: float
+    gph_mean_d: float
+    gph_sd: float
+    gph_rate: float
+    lw_mean_d: float
+    lw_sd: float
+    lw_rate: float
+
+    @staticmethod
+    def mc_se(rate: float, m: int) -> float:
+        """Binomial Monte Carlo standard error ``sqrt(p * (1 - p) / M)``."""
+        if m <= 0 or not math.isfinite(rate):
+            return float("nan")
+        p = min(1.0, max(0.0, float(rate)))
+        return math.sqrt(p * (1.0 - p) / float(m))
+
+
+def _evaluate_memory_paths(
+    paths: np.ndarray,
+    *,
+    scenario: str,
+    true_d: float | None,
+) -> MemoryValidationRow:
+    arr = np.atleast_2d(np.asarray(paths, dtype=np.float64))
+    m_paths, n = int(arr.shape[0]), int(arr.shape[1])
+    min_s = default_min_scale(n)
+
+    _, _, p_classical = lo_rs_batch(arr, q=0)
+    _, _, p_lo = lo_rs_batch(arr, q=None)
+    h_rs = rs_anis_lloyd_batch(arr, min_scale=min_s)
+    null_rs = lookup_gaussian_null("rs_al", n)
+    z_rs = (h_rs - null_rs.mu0) / null_rs.sigma0
+
+    d_gph, se_gph = gph_batch(arr)
+    d_lw, se_lw = local_whittle_batch(arr)
+
+    valid_c = p_classical[np.isfinite(p_classical)]
+    valid_lo = p_lo[np.isfinite(p_lo)]
+    valid_rs = z_rs[np.isfinite(z_rs)]
+    valid_gph = d_gph[np.isfinite(d_gph)]
+    valid_lw = d_lw[np.isfinite(d_lw)]
+
+    classical_rate = float(np.mean(valid_c < 0.05)) if len(valid_c) > 0 else float("nan")
+    lo_rate = float(np.mean(valid_lo < 0.05)) if len(valid_lo) > 0 else float("nan")
+    al_rs_rate = float(np.mean(np.abs(valid_rs) >= 1.96)) if len(valid_rs) > 0 else float("nan")
+
+    gph_mean = float(np.mean(valid_gph)) if len(valid_gph) > 0 else float("nan")
+    gph_sd = float(np.std(valid_gph, ddof=1)) if len(valid_gph) > 1 else float("nan")
+    gph_rate = (
+        float(np.mean(np.abs(valid_gph / se_gph) > _Z_0975))
+        if len(valid_gph) > 0 and math.isfinite(se_gph) and se_gph > 0.0
+        else float("nan")
+    )
+
+    lw_mean = float(np.mean(valid_lw)) if len(valid_lw) > 0 else float("nan")
+    lw_sd = float(np.std(valid_lw, ddof=1)) if len(valid_lw) > 1 else float("nan")
+    lw_rate = (
+        float(np.mean(np.abs(valid_lw / se_lw) > _Z_0975))
+        if len(valid_lw) > 0 and math.isfinite(se_lw) and se_lw > 0.0
+        else float("nan")
+    )
+
+    return MemoryValidationRow(
+        scenario=scenario,
+        n=n,
+        m=m_paths,
+        true_d=true_d,
+        classical_rs_rate=classical_rate,
+        lo_rate=lo_rate,
+        al_rs_rate=al_rs_rate,
+        gph_mean_d=gph_mean,
+        gph_sd=gph_sd,
+        gph_rate=gph_rate,
+        lw_mean_d=lw_mean,
+        lw_sd=lw_sd,
+        lw_rate=lw_rate,
+    )
+
+
+def run_memory_validation(
+    *,
+    n_values: tuple[int, ...] = (250, 500, 1000),
+    m: int = 2000,
+    seed: int = 20261218,
+) -> list[MemoryValidationRow]:
+    """Run the 7-process x len(n_values) short- vs long-memory Monte Carlo validation suite."""
+    rows: list[MemoryValidationRow] = []
+    for n in n_values:
+        cell_specs: list[tuple[str, float | None, np.ndarray]] = [
+            (
+                "White noise (H=0.50)",
+                0.0,
+                generate_fgn(n, 0.50, seed=seed + n * 100 + 1, n_paths=m),
+            ),
+            (
+                "AR(1) phi=-0.3",
+                0.0,
+                generate_ar1(n, phi=-0.3, seed=seed + n * 100 + 2, n_paths=m),
+            ),
+            (
+                "AR(1) phi=-0.1",
+                0.0,
+                generate_ar1(n, phi=-0.1, seed=seed + n * 100 + 3, n_paths=m),
+            ),
+            (
+                "AR(1) phi=+0.1",
+                0.0,
+                generate_ar1(n, phi=0.1, seed=seed + n * 100 + 4, n_paths=m),
+            ),
+            (
+                "AR(1) phi=+0.3",
+                0.0,
+                generate_ar1(n, phi=0.3, seed=seed + n * 100 + 5, n_paths=m),
+            ),
+            (
+                "fGn (H=0.30)",
+                -0.2,
+                generate_fgn(n, 0.30, seed=seed + n * 100 + 6, n_paths=m),
+            ),
+            (
+                "fGn (H=0.70)",
+                0.2,
+                generate_fgn(n, 0.70, seed=seed + n * 100 + 7, n_paths=m),
+            ),
+        ]
+        for scenario, true_d, paths in cell_specs:
+            rows.append(_evaluate_memory_paths(paths, scenario=scenario, true_d=true_d))
+    return rows
+
+
+def format_memory_validation_markdown(rows: list[MemoryValidationRow]) -> str:
+    """Format short- vs long-memory validation results as a GitHub-flavored Markdown table."""
+    lines = [
+        "| Scenario | N | M | True d | Classical R/S (5%) | Lo R/S (5%) | Lo MC SE | AL-R/S (5%) | GPH Mean d | GPH SD | GPH Rej% | LW Mean d | LW SD | LW Rej% |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+    ]
+    for r in rows:
+        td = f"{r.true_d:+.1f}" if r.true_d is not None else "—"
+        lo_se = MemoryValidationRow.mc_se(r.lo_rate, r.m)
+        lines.append(
+            f"| {r.scenario} | {r.n} | {r.m} | {td} | "
+            f"{r.classical_rs_rate:.1%} | {r.lo_rate:.1%} | {lo_se:.3f} | {r.al_rs_rate:.1%} | "
+            f"{r.gph_mean_d:+.4f} | {r.gph_sd:.4f} | {r.gph_rate:.1%} | "
+            f"{r.lw_mean_d:+.4f} | {r.lw_sd:.4f} | {r.lw_rate:.1%} |"
         )
     return "\n".join(lines)
