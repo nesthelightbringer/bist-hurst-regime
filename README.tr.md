@@ -5,9 +5,9 @@
 [![Doğrulama](https://img.shields.io/badge/do%C4%9Frulama-Davies--Harte%20MC%20PASS-E59A2B)](docs/validation.md)
 [![CI](https://github.com/nesthelightbringer/bist-hurst-regime/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/nesthelightbringer/bist-hurst-regime/actions/workflows/ci.yml)
 
-> **BIST100** hisseleri için istatistiksel olarak kalibre edilmiş Hurst üssü rejim tespit motoru — **DFA-1**, **Anis–Lloyd R/S**, **GHE**, **Wild bootstrap**, **Benjamini–Hochberg FDR**, **durumsuz Schmitt histerezis** ve sıfır-build yerel **Obsidian Desk** arayüzü.
+> **BIST100** hisseleri ve **VİOP** tek hisse vadeli kontratları için istatistiksel olarak kalibre edilmiş Hurst üssü rejim tespit motoru — **DFA-1**, **Anis–Lloyd R/S**, **GHE**, **Lo modified R/S**, **GPH & Local Whittle**, **Wild bootstrap**, **Benjamini–Hochberg FDR**, **durumsuz Schmitt histerezis** ve sıfır-build yerel **Obsidian Desk** arayüzü.
 
-[English README](README.md) · [Metodoloji](docs/methodology.md) · [Doğrulama Tabloları](docs/validation.md) · [Güvenlik](SECURITY.md)
+[English README](README.md) · [Metodoloji](docs/methodology.md) · [Doğrulama Tabloları](docs/validation.md) · [VİOP Rehberi](docs/viop.md) · [Güvenlik](SECURITY.md)
 
 > ⚠️ **Yasal Uyarı (SPK):** Bu yazılım yalnızca kantitatif araştırma ve eğitim amaçlıdır; Sermaye Piyasası Kurulu (SPK) mevzuatı kapsamında yatırım danışmanlığı veya yatırım tavsiyesi niteliği taşımaz. Yahoo Finance verileri resmî değildir ve yeniden dağıtılmaz.
 
@@ -26,10 +26,12 @@ Klasik R/S analizinin kısa pencerelerde ($N=125$, `ddof=1`) ve sabit `0.40 / 0.
 
 `bist-hurst-regime` bu sorunları kökten çözer:
 
-- **Üçlü saf-NumPy tahminleyici** (`scipy` bağımlılığı yok):
+- **Altı saf-NumPy tahminleyici** (`scipy` bağımlılığı yok):
   - **Birincil:** İleri + geri segmentasyonlu vektörize **DFA-1** (en güncel barlar asla atılmaz).
   - **İkincil:** Popülasyon standart sapması (`ddof=0`) ve tam analitik $E[(R/S)_n]$ düzeltmeli **Anis–Lloyd (1976) R/S**.
   - **Teşhis:** Enflasyonist nominal drift'ten arındırılmış profilde **Genelleştirilmiş Hurst Üssü (GHE, $q=1,2$)**.
+  - **Kısa/Uzun Bellek Ayrımı (`v0.2.0`):** AR(1) kısa menzilli otokorelasyonu gerçek uzun bellekten ayırmak için **Lo (1991) modified R/S** (Bartlett çekirdeği + Andrews AR(1) gecikmesi + çift Jacobi theta CDF), **GPH log-periodogram** ve **Robinson (1995) Local Whittle** yarı-parametrik tahminleyicileri.
+- **VİOP tek hisse vadeli kontratları (`v0.2.0`, BYOD CSV):** Çoklu kontrat / klasör CSV yükleyici, geriye düzeltmeli sürekli kontrat roll motoru (`days_before_expiry` ve `volume_oi_crossover`, `ratio` vs. `difference` düzeltmesi), vade/çakışma/likidite/roll-sıçraması DQ kapısı ve eşli dairesel blok bootstrap ile **spot–vadeli $\Delta \hat{H}^*$ ayrışması** ([docs/viop.md](docs/viop.md)).
 - **Sonlu örneklem kalibrasyonu & çoklu test kontrolü:**
   - Ön-hesaplanmış deterministik **Gauss null tablosu** ($\hat{H}^*$, $z$-skoru, %95 güven aralığı).
   - BIST'e özgü volatilite kümelenmesini ve kalın kuyrukları koruyan hisse bazlı **Wild (işaret çevirme) bootstrap** testi.
@@ -60,6 +62,9 @@ bist-hurst universe update
 # Sentetik Davies-Harte Monte Carlo doğrulama paketini çalıştır (çevrimdışı)
 bist-hurst validate --quick
 
+# Kısa vs. uzun bellek doğrulama paketini çalıştır (Lo R/S, GPH, Local Whittle)
+bist-hurst validate --suite memory --quick
+
 # Resmî BIST100 taraması (Günlük N=250 + Haftalık N=156, kapanmış barlar)
 # (çeyrek geçişinde / >=30 günde otomatik günceller; kapatmak için --no-universe-update)
 bist-hurst scan --index XU100 --tf D,W
@@ -69,8 +74,12 @@ bist-hurst scan --index XU100 --tf D,W --no-universe-update
 bist-hurst ticker THYAO --tf D,W,M --history
 bist-hurst ticker ASELS --tf D,W,M --history
 
-# Kendi CSV dosyan üzerinden çevrimdışı Hurst tahmini
-bist-hurst estimate --csv veri.csv --column Close
+# Kendi CSV dosyan üzerinden çevrimdışı Hurst tahmini (isteğe bağlı Lo R/S + GPH + Local Whittle)
+bist-hurst estimate --csv veri.csv --column Close --diagnostics
+
+# VİOP sürekli kontrat roll ve spot–vadeli H* ayrışması (çevrimdışı BYOD CSV)
+bist-hurst viop roll --contracts thyao_viop.csv --rule days_before_expiry --adjust ratio --out thyao_cont.csv
+bist-hurst viop divergence --spot thyao_spot.csv --futures thyao_viop.csv --window 250 --format json
 
 # Yerel Obsidian Desk web dashboard'ını aç (127.0.0.1:8080, sıfır dış ağ isteği)
 bist-hurst serve
@@ -95,8 +104,8 @@ bist-hurst serve
 
 ## Yol Haritası (Roadmap)
 
-- **v0.1 (mevcut):** Resmî **BIST100 spot hisseleri** (`XU100`/`XU050`/`XU030`), `D`/`W`/`M` + deneysel `1H`, saf-NumPy kalibre çekirdek, CLI ve Obsidian Desk yerel arayüz.
-- **v0.2:** **VİOP tek hisse vadeli kontratları** — sürekli kontrat roll yönetimi (back-adjusted vs. ratio), vade farkındalıklı DQ kapısı, spot–vadeli $H^*$ ayrışması; kısa/uzun bellek ayrımı için **Lo modified R/S** ve **Local Whittle** tahminleyicileri.
+- **v0.1 (yayınlandı):** Resmî **BIST100 spot hisseleri** (`XU100`/`XU050`/`XU030`, çeyreklik/ara dönem otomatik güncelleme ile), `D`/`W`/`M` + deneysel `1H`, saf-NumPy kalibre çekirdek, CLI ve Obsidian Desk yerel arayüz.
+- **v0.2 (mevcut):** **VİOP tek hisse vadeli kontratları** (`bist_hurst_regime.viop` — BYOD CSV yükleyici, geriye düzeltmeli sürekli kontrat roll motoru, vade/roll-sıçraması DQ kapısı, eşli dairesel blok bootstrap spot–vadeli $\Delta \hat{H}^*$ ayrışması) ve **kısa/uzun bellek ayrımı** (**Lo modified R/S**, **GPH** ve **Local Whittle** tahminleyicileri + Monte Carlo doğrulama tabloları).
 - **Sonrası:** Lisanslı `DataProvider` eklentileri, point-in-time tarihsel `XU100` backtest'i ve piyasa geneli Hurst breadth endeksi.
 
 ## Katkıda Bulunanlar

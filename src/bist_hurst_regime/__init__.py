@@ -17,7 +17,7 @@ from .scanner import (
 )
 from .universe import Universe, check_universe_integrity, load_universe
 
-__version__ = "0.1.2"
+__version__ = "0.2.0"
 
 __all__ = [
     "Confidence",

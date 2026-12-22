@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "bist-hurst-regime"
-version = "0.1.2"
+version = "0.2.0"
 description = "Statistically calibrated Hurst exponent regime detector for BIST100 equities (DFA-1, Anis-Lloyd-Peters R/S, GHE, Wild bootstrap, BH-FDR)."
 readme = "README.md"
 license = { file = "LICENSE" }

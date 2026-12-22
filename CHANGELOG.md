@@ -4,9 +4,22 @@ All notable changes to `bist-hurst-regime` are documented in this file.
 
 ## [Unreleased]
 
-### Planned (v0.2)
-- VİOP single-stock futures support (continuous-contract roll handling, expiry-aware DQ gate, spot–futures H* divergence).
-- Short-range vs. long-range memory separation (Lo modified R/S and Local Whittle / GPH estimators).
+## [0.2.0] - 2026-12-22
+
+### Added
+- **#4 — Short-range vs. long-range memory diagnostics (pure NumPy, zero SciPy):**
+  - Added **Lo (1991) modified R/S** (`core/lo_rs.py`: `LoRSResult`, `lo_range_cdf`, `lo_range_sf`, `andrews_ar1_lag`, `estimate_lo_rs`, `lo_rs_batch`) with Bartlett-kernel long-run variance, Andrews AR(1) lag selection using $|\hat{\rho}_1|$ capped at $\lfloor N/10 \rfloor$, degenerate-variance guard, and dual Jacobi theta CDF/SF evaluation across the entire domain.
+  - Added **GPH log-periodogram** and **Robinson (1995) Local Whittle** semiparametric estimators (`core/spectral.py`: `SpectralResult`, `periodogram`, `estimate_gph`, `estimate_local_whittle`, `gph_batch`, `local_whittle_batch`) using exact score bisection for Local Whittle and finite-sample standard errors for well-calibrated CIs and p-values.
+  - Added the Monte Carlo memory validation suite (`validation.py`: `MemoryValidationRow`, `run_memory_validation`, `format_memory_validation_markdown`) and CLI `bist-hurst validate --suite {core,memory}` plus `bist-hurst estimate --diagnostics` (emitting strict JSON `null` for non-finite values).
+- **#3 — VİOP single-stock futures support (`bist_hurst_regime.viop`, offline BYOD CSV):**
+  - Added contract schema & loader (`viop/contracts.py`: `ContractDataError`, `FuturesContractSpec`, `FuturesContractBars`, `load_contracts`) supporting both single multi-contract CSVs and directories of per-contract CSVs with strict ISO date parsing and `(Underlying, Expiry)` disambiguation.
+  - Added continuous-contract roll engine (`viop/continuous.py`: `RollRule`, `RollEvent`, `ContinuousContract`, `build_continuous`, `continuous_log_returns`) supporting `days_before_expiry` and `volume_oi_crossover` rules, `ratio`/`difference`/`none` adjustments, early-termination calendar guard, and explicit `MissingRollOverlapError`, `NonPositivePriceError`, and `UnadjustedRollError` guards.
+  - Added VİOP-specific Data Quality gate (`viop/quality.py`: `ViopQualityReport`, `assess_viop_quality`) detecting `expired_contract`, `missing_roll_overlap`, `illiquid_front_month` (held segments only), `unadjusted_roll_jump` (by exact return identity), and `liquidity_unknown`.
+  - Added spot–futures Hurst divergence (`viop/divergence.py`: `PairedBootstrapResult`, `SpotFuturesDivergence`, `paired_block_bootstrap_delta`, `estimate_divergence`) using date-aligned price joins, exact $\mu_0(N)$ cancellation ($\Delta \hat{H}^* = \hat{\alpha}_{\text{fut}} - \hat{\alpha}_{\text{spot}}$), paired circular moving-block bootstrap with centred symmetric CI ($p \le 0.05 \iff 0 \notin \text{CI}_{95}$), and raw held-futures basis diagnostics (`spot_raw` supported).
+  - Added synthetic multi-contract VİOP generator (`viop/synthetic.py`: `SyntheticViop`, `generate_synthetic_viop`), CLI subcommands `bist-hurst viop roll` and `bist-hurst viop divergence`, and comprehensive user documentation in `docs/viop.md`.
+
+### Changed
+- Updated `README.md`, `README.tr.md`, `docs/methodology.md`, and `docs/validation.md` for `v0.2.0` (including bumping the release tag install example to `@v0.2.0` and documenting empirical Monte Carlo limits).
 
 ## [0.1.2] - 2026-12-22
 

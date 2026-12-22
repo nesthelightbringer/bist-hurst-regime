@@ -5,9 +5,9 @@
 [![Validation](https://img.shields.io/badge/validation-Davies--Harte%20MC%20PASS-E59A2B)](docs/validation.md)
 [![CI](https://github.com/nesthelightbringer/bist-hurst-regime/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/nesthelightbringer/bist-hurst-regime/actions/workflows/ci.yml)
 
-> Statistically calibrated Hurst exponent regime detection engine for **BIST100** equities — **DFA-1**, **Anis–Lloyd R/S**, **GHE**, **Wild bootstrap**, **Benjamini–Hochberg FDR**, **stateless Schmitt hysteresis**, and a zero-build local **Obsidian Desk** dashboard.
+> Statistically calibrated Hurst exponent regime detection engine for **BIST100** equities and **VİOP** single-stock futures — **DFA-1**, **Anis–Lloyd R/S**, **GHE**, **Lo modified R/S**, **GPH & Local Whittle**, **Wild bootstrap**, **Benjamini–Hochberg FDR**, **stateless Schmitt hysteresis**, and a zero-build local **Obsidian Desk** dashboard.
 
-[Türkçe Dokümantasyon](README.tr.md) · [Methodology](docs/methodology.md) · [Validation Benchmarks](docs/validation.md) · [Security](SECURITY.md)
+[Türkçe Dokümantasyon](README.tr.md) · [Methodology](docs/methodology.md) · [Validation Benchmarks](docs/validation.md) · [VİOP Guide](docs/viop.md) · [Security](SECURITY.md)
 
 > ⚠️ **Research & Education Only:** Not investment advice under Capital Markets Board of Türkiye (SPK) regulations or any other jurisdiction. Yahoo Finance data is unofficial and not redistributed.
 
@@ -26,10 +26,12 @@ Naive Hurst exponent scanners on short financial windows (e.g., classic R/S with
 
 `bist-hurst-regime` fixes this systematically:
 
-- **Three complementary pure-NumPy estimators** (zero `scipy` dependency):
+- **Six complementary pure-NumPy estimators** (zero `scipy` dependency):
   - **Primary:** Vectorized **DFA-1** (1st-order Detrended Fluctuation Analysis) with forward + backward segmentation so recent bars are never dropped.
   - **Secondary:** **Anis–Lloyd (1976) bias-corrected R/S** using population standard deviation (`ddof=0`) and exact analytical $E[(R/S)_n]$.
   - **Diagnostic:** **Generalized Hurst Exponent (GHE, $q=1,2$)** computed on the demeaned log-price profile (immune to inflationary nominal drift).
+  - **Short- vs. Long-Range Memory Diagnostics (`v0.2.0`):** **Lo (1991) modified R/S** (Bartlett kernel + Andrews AR(1) lag + exact dual Jacobi theta CDF), **GPH log-periodogram**, and **Robinson (1995) Local Whittle** semiparametric estimator to separate AR(1) short-range autocorrelation from true long-range memory.
+- **VİOP single-stock futures (`v0.2.0`, BYOD CSV):** Multi-contract & directory CSV loader, back-adjusted continuous-contract roll engine (`days_before_expiry` and `volume_oi_crossover`, `ratio` vs. `difference` adjustment), expiry/overlap/liquidity/roll-jump DQ gate, and **spot–futures $\Delta \hat{H}^*$ divergence** via paired circular block bootstrap ([docs/viop.md](docs/viop.md)).
 - **Finite-sample calibration & multiple-testing control:**
   - Precomputed deterministic **Gaussian null tables** ($\mu_0(N), \sigma_0(N)$) giving bias-corrected $\hat{H}^*$, $z$-scores, and 95% confidence bands.
   - Ticker-level **Wild (Rademacher sign-flip) bootstrap** preserving BIST volatility clustering and fat tails (`|r_t|`) while testing directional memory.
@@ -53,7 +55,7 @@ pip install -e ".[all]"
 Or install directly from a release tag:
 
 ```bash
-pip install "bist-hurst-regime[all] @ git+https://github.com/nesthelightbringer/bist-hurst-regime@v0.1.0"
+pip install "bist-hurst-regime[all] @ git+https://github.com/nesthelightbringer/bist-hurst-regime@v0.2.0"
 ```
 
 Optional extras:
@@ -78,6 +80,9 @@ bist-hurst universe update
 # Run synthetic Davies-Harte Monte Carlo validation benchmark (offline)
 bist-hurst validate --quick
 
+# Run short- vs. long-range memory validation suite (Lo R/S, GPH, Local Whittle)
+bist-hurst validate --suite memory --quick
+
 # Scan official BIST100 on Daily (N=250) and Weekly (N=156) closed bars
 # (auto-refreshes constituents on new quarter / >=30d; pass --no-universe-update to skip)
 bist-hurst scan --index XU100 --tf D,W
@@ -90,8 +95,12 @@ bist-hurst ticker ASELS --tf D,W,M --history
 # Scan only BIST banking sector inside XU100 and export CSV
 bist-hurst scan --index XU100 --sector XBANK --tf D,W --out xbank.csv
 
-# Bring-your-own-data CSV estimation (zero network)
-bist-hurst estimate --csv prices.csv --column Close
+# Bring-your-own-data CSV estimation (with optional Lo R/S + GPH + Local Whittle diagnostics)
+bist-hurst estimate --csv prices.csv --column Close --diagnostics
+
+# VİOP continuous-contract roll & spot-futures Hurst divergence (offline BYOD CSV)
+bist-hurst viop roll --contracts thyao_viop.csv --rule days_before_expiry --adjust ratio --out thyao_cont.csv
+bist-hurst viop divergence --spot thyao_spot.csv --futures thyao_viop.csv --window 250 --format json
 
 # Launch local Obsidian Desk web dashboard (127.0.0.1:8080, zero external requests)
 bist-hurst serve
@@ -161,8 +170,8 @@ Minute bars (`1m`–`30m`) and cross-session resamples (`6H`, `12H`, `3D`) are e
 
 ## Roadmap
 
-- **v0.1 (current):** Official **BIST100 spot equities** (`XU100`/`XU050`/`XU030`), `D`/`W`/`M` + experimental `1H`, pure-NumPy calibrated core, CLI, and Obsidian Desk local dashboard.
-- **v0.2:** **VİOP single-stock futures** — continuous-contract roll handling (back-adjusted vs. ratio), expiry-aware DQ gate, spot–futures basis & $H^*$ divergence view; **Lo modified R/S** & **Local Whittle** estimators to separate short-range AR(1) from true long-range memory.
+- **v0.1 (shipped):** Official **BIST100 spot equities** (`XU100`/`XU050`/`XU030` with quarterly/interim auto-refresh), `D`/`W`/`M` + experimental `1H`, pure-NumPy calibrated core, CLI, and Obsidian Desk local dashboard.
+- **v0.2 (current):** **VİOP single-stock futures** (`bist_hurst_regime.viop` — BYOD CSV loader, back-adjusted continuous-contract roll engine, expiry/roll-jump DQ gate, paired circular block bootstrap spot–futures $\Delta \hat{H}^*$ divergence) and **short- vs. long-range memory diagnostics** (**Lo modified R/S**, **GPH**, and **Local Whittle** estimators with Monte Carlo validation tables).
 - **Later:** Licensed `DataProvider` plugins, point-in-time historical `XU100` backtesting, and market-wide Hurst breadth index.
 
 ---
