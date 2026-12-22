@@ -31,6 +31,12 @@ def _fmt_num(val: float | None, fmt: str = ".3f") -> str:
     return format(val, fmt)
 
 
+def _json_num(val: float | None) -> float | None:
+    if val is None or not math.isfinite(val):
+        return None
+    return float(val)
+
+
 def _print_scan_table(result: ScanResult) -> None:
     try:
         from rich.console import Console
@@ -256,7 +262,7 @@ def _cmd_estimate(args: argparse.Namespace) -> int:
         n_boot=args.n_boot,
         force=args.force,
     )
-    payload = {
+    payload: dict[str, object] = {
         "n": res.n,
         "h_dfa": res.h,
         "h_dfa_corrected": res.h_corrected,
@@ -273,8 +279,72 @@ def _cmd_estimate(args: argparse.Namespace) -> int:
         "estimators_agree": res.estimators_agree_sign,
         "warnings": list(res.warnings),
     }
+
+    diag_lo = None
+    diag_gph = None
+    diag_lw = None
+    if args.diagnostics:
+        import numpy as np
+
+        from .core.lo_rs import estimate_lo_rs
+        from .core.returns import prices_to_log_returns
+        from .core.spectral import estimate_gph, estimate_local_whittle
+
+        try:
+            diag_returns = series if args.is_returns else prices_to_log_returns(series)
+        except ValueError:
+            diag_returns = np.array([], dtype=np.float64)
+
+        diag_lo = estimate_lo_rs(diag_returns)
+        diag_gph = estimate_gph(diag_returns)
+        diag_lw = estimate_local_whittle(diag_returns)
+        payload["diagnostics"] = {
+            "lo_rs": {
+                "v_stat": _json_num(diag_lo.v_stat),
+                "q_lag": diag_lo.q_lag,
+                "p_value": _json_num(diag_lo.p_value),
+                "sigma_q": _json_num(diag_lo.sigma_q),
+                "n": diag_lo.n,
+                "warnings": list(diag_lo.warnings),
+            },
+            "gph": {
+                "d": _json_num(diag_gph.d),
+                "h": _json_num(diag_gph.h),
+                "bandwidth": diag_gph.bandwidth,
+                "se": _json_num(diag_gph.se),
+                "se_asymptotic": _json_num(diag_gph.se_asymptotic),
+                "ci_95": [_json_num(diag_gph.ci_low), _json_num(diag_gph.ci_high)],
+                "p_value": _json_num(diag_gph.p_value),
+                "n": diag_gph.n,
+                "warnings": list(diag_gph.warnings),
+            },
+            "local_whittle": {
+                "d": _json_num(diag_lw.d),
+                "h": _json_num(diag_lw.h),
+                "bandwidth": diag_lw.bandwidth,
+                "se": _json_num(diag_lw.se),
+                "se_asymptotic": _json_num(diag_lw.se_asymptotic),
+                "ci_95": [_json_num(diag_lw.ci_low), _json_num(diag_lw.ci_high)],
+                "p_value": _json_num(diag_lw.p_value),
+                "n": diag_lw.n,
+                "warnings": list(diag_lw.warnings),
+            },
+        }
+
     if args.format == "json":
-        print(json.dumps(payload, indent=2, ensure_ascii=False))
+        if args.diagnostics:
+            # Sanitize all non-finite floats to strict JSON null when diagnostics are requested.
+            clean_payload: dict[str, object] = {
+                k: (
+                    _json_num(v)
+                    if isinstance(v, float)
+                    else ([_json_num(x) if isinstance(x, float) else x for x in v] if isinstance(v, list) else v)
+                )
+                for k, v in payload.items()
+            }
+            print(json.dumps(clean_payload, indent=2, ensure_ascii=False, allow_nan=False))
+        else:
+            print(json.dumps(payload, indent=2, ensure_ascii=False))
     else:
         print(f"File           : {path} (col={args.column}, N={res.n})")
         print(
@@ -293,12 +363,35 @@ def _cmd_estimate(args: argparse.Namespace) -> int:
             f"GHE (demeaned) : H(1)={_fmt_num(res.h_ghe_q1, '.4f')}, H(2)={_fmt_num(res.h_ghe_q2, '.4f')} "
             f"| Agree={res.estimators_agree_sign}"
         )
+        if diag_lo is not None and diag_gph is not None and diag_lw is not None:
+            print(
+                f"Lo Mod R/S     : V_q={_fmt_num(diag_lo.v_stat, '.4f')} (q={diag_lo.q_lag}, "
+                f"p={_fmt_num(diag_lo.p_value, '.4f')})"
+            )
+            print(
+                f"GPH Spectral   : d={_fmt_num(diag_gph.d, '+.4f')}, H={_fmt_num(diag_gph.h, '.4f')} "
+                f"(m={diag_gph.bandwidth}, se={_fmt_num(diag_gph.se, '.4f')}, "
+                f"p={_fmt_num(diag_gph.p_value, '.4f')})"
+            )
+            print(
+                f"Local Whittle  : d={_fmt_num(diag_lw.d, '+.4f')}, H={_fmt_num(diag_lw.h, '.4f')} "
+                f"(m={diag_lw.bandwidth}, se={_fmt_num(diag_lw.se, '.4f')}, "
+                f"p={_fmt_num(diag_lw.p_value, '.4f')})"
+            )
         if res.warnings:
             print(f"Warnings       : {', '.join(res.warnings)}")
     return 0
 
 
 def _cmd_validate(args: argparse.Namespace) -> int:
+    if args.suite == "memory":
+        from .validation import format_memory_validation_markdown, run_memory_validation
+
+        m_paths = 200 if args.quick else args.m
+        mem_rows = run_memory_validation(m=m_paths)
+        print(format_memory_validation_markdown(mem_rows))
+        return 0
+
     rows = run_validation_suite(n=args.n, m=args.m, quick=args.quick)
     print(format_validation_markdown(rows))
     failed = [r for r in rows if not r.passed]
@@ -306,6 +399,236 @@ def _cmd_validate(args: argparse.Namespace) -> int:
         print(f"\nFAILED scenarios: {len(failed)}/{len(rows)}", file=sys.stderr)
         return 1
     print(f"\nALL {len(rows)}/{len(rows)} VALIDATION SCENARIOS PASSED.")
+    return 0
+
+
+def _cmd_viop_roll(args: argparse.Namespace) -> int:
+    from .viop.continuous import RollRule, build_continuous
+    from .viop.contracts import load_contracts
+    from .viop.quality import assess_viop_quality
+
+    chain = load_contracts(args.contracts, underlying=args.underlying)
+    rule = RollRule(
+        kind=args.rule,
+        roll_days_before_expiry=args.roll_days,
+        crossover_metric=args.crossover_metric,
+    )
+    cc = build_continuous(
+        chain,
+        rule=rule,
+        adjustment=args.adjust,
+        price_field=args.price_field,
+    )
+    dq = assess_viop_quality(chain, cc)
+
+    if args.out:
+        out_path = Path(args.out)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        cc.df.to_csv(out_path, index_label="Date")
+
+    start = pd.Timestamp(cc.df.index[0]).date().isoformat() if len(cc.df) > 0 else ""
+    end = pd.Timestamp(cc.df.index[-1]).date().isoformat() if len(cc.df) > 0 else ""
+
+    payload: dict[str, object] = {
+        "underlying": cc.underlying,
+        "n_bars": int(len(cc.df)),
+        "start": start,
+        "end": end,
+        "adjustment": cc.adjustment,
+        "price_field": cc.price_field,
+        "rule": {
+            "kind": cc.rule.kind,
+            "roll_days_before_expiry": cc.rule.roll_days_before_expiry,
+            "crossover_metric": cc.rule.crossover_metric,
+        },
+        "n_contracts": len(chain),
+        "contracts": [b.spec.contract_code for b in chain],
+        "n_rolls": len(cc.rolls),
+        "rolls": [
+            {
+                "roll_date": r.roll_date.isoformat(),
+                "from_contract": r.from_contract,
+                "to_contract": r.to_contract,
+                "from_price": _json_num(r.from_price),
+                "to_price": _json_num(r.to_price),
+                "ratio_factor": _json_num(r.ratio_factor),
+                "diff_offset": _json_num(r.diff_offset),
+                "reason": r.reason,
+            }
+            for r in cc.rolls
+        ],
+        "quality": {
+            "level": dq.level.value,
+            "flags": list(dq.flags),
+            "expired_contracts": list(dq.expired_contracts),
+            "missing_overlap_dates": list(dq.missing_overlap_dates),
+            "roll_jump_dates": list(dq.roll_jump_dates),
+            "max_roll_jump": _json_num(dq.max_roll_jump),
+            "illiquid_ratio": _json_num(dq.illiquid_ratio),
+        },
+        "warnings": list(cc.warnings),
+        "out": str(args.out) if args.out else None,
+    }
+
+    if args.format == "json":
+        print(json.dumps(payload, indent=2, ensure_ascii=False, allow_nan=False))
+        return 0
+
+    print(f"VİOP Continuous Contract : {cc.underlying}")
+    print(
+        f"Range / Bars             : {start} .. {end} ({len(cc.df)} bars, {len(chain)} contracts)"
+    )
+    print(
+        f"Roll Rule / Adjustment   : {cc.rule.kind} (days={cc.rule.roll_days_before_expiry}, "
+        f"metric={cc.rule.crossover_metric}) | adjust={cc.adjustment} | field={cc.price_field}"
+    )
+    dq_flags_str = ", ".join(dq.flags) if dq.flags else "none"
+    print(
+        f"Data Quality             : {dq.level.value.upper()} "
+        f"(flags={dq_flags_str}, illiquid={dq.illiquid_ratio:.1%}, "
+        f"max_roll_jump={_fmt_num(dq.max_roll_jump, '.2e')})"
+    )
+    if cc.rolls:
+        print(f"Rolls ({len(cc.rolls)}):")
+        for r in cc.rolls:
+            print(
+                f"  {r.roll_date.isoformat()} | {r.from_contract} -> {r.to_contract} | "
+                f"P_out={_fmt_num(r.from_price, '.4f')} P_in={_fmt_num(r.to_price, '.4f')} | "
+                f"ratio={_fmt_num(r.ratio_factor, '.6f')} diff={_fmt_num(r.diff_offset, '+.4f')} | {r.reason}"
+            )
+    else:
+        print("Rolls                    : 0")
+    if cc.warnings:
+        print(f"Warnings                 : {', '.join(cc.warnings)}")
+    if args.out:
+        print(f"Saved continuous series to {args.out}")
+    return 0
+
+
+def _read_spot_csv(
+    path: Path, *, spot_column: str, spot_raw_column: str | None
+) -> tuple[pd.Series, pd.Series | None]:
+    if not path.exists():
+        raise FileNotFoundError(f"Spot CSV file not found: {path}")
+    df = pd.read_csv(path)
+    date_col = next((c for c in df.columns if c == "Date"), None)
+    if date_col is None:
+        date_col = next((c for c in df.columns if c.lower() == "date"), None)
+    if date_col is None:
+        raise ValueError(f"Spot CSV {path} must contain a 'Date' column; found {list(df.columns)}")
+    if spot_column not in df.columns:
+        raise ValueError(
+            f"Spot column '{spot_column}' not found in {path}; available: {list(df.columns)}"
+        )
+    if spot_raw_column is not None and spot_raw_column not in df.columns:
+        raise ValueError(
+            f"Spot raw column '{spot_raw_column}' not found in {path}; available: {list(df.columns)}"
+        )
+
+    dates = pd.to_datetime(df[date_col], errors="raise")
+    spot_close = pd.Series(
+        pd.to_numeric(df[spot_column], errors="raise").to_numpy(dtype=float),
+        index=dates,
+        name=spot_column,
+    )
+    spot_raw: pd.Series | None = None
+    if spot_raw_column is not None:
+        spot_raw = pd.Series(
+            pd.to_numeric(df[spot_raw_column], errors="raise").to_numpy(dtype=float),
+            index=dates,
+            name=spot_raw_column,
+        )
+    return spot_close, spot_raw
+
+
+def _cmd_viop_divergence(args: argparse.Namespace) -> int:
+    from .viop.continuous import RollRule, build_continuous
+    from .viop.contracts import load_contracts
+    from .viop.divergence import estimate_divergence
+    from .viop.quality import assess_viop_quality
+
+    spot_close, spot_raw = _read_spot_csv(
+        Path(args.spot),
+        spot_column=args.spot_column,
+        spot_raw_column=args.spot_raw_column,
+    )
+    chain = load_contracts(args.futures, underlying=args.underlying)
+    rule = RollRule(
+        kind=args.rule,
+        roll_days_before_expiry=args.roll_days,
+        crossover_metric=args.crossover_metric,
+    )
+    cc = build_continuous(
+        chain,
+        rule=rule,
+        adjustment=args.adjust,
+        price_field=args.price_field,
+    )
+    dq = assess_viop_quality(chain, cc)
+    div = estimate_divergence(
+        spot_close,
+        cc,
+        spot_raw=spot_raw,
+        window=args.window,
+        n_boot=args.n_boot,
+        block_length=args.block_length,
+        seed=args.seed,
+    )
+
+    payload: dict[str, object] = {
+        "underlying": div.underlying,
+        "n": div.n,
+        "start": div.start,
+        "end": div.end,
+        "h_spot": _json_num(div.h_spot),
+        "h_futures": _json_num(div.h_futures),
+        "delta_h": _json_num(div.delta_h),
+        "ci_95": [_json_num(div.ci_low), _json_num(div.ci_high)],
+        "ci_low": _json_num(div.ci_low),
+        "ci_high": _json_num(div.ci_high),
+        "p_value": _json_num(div.p_value),
+        "block_length": div.block_length,
+        "n_boot": div.n_boot,
+        "seed": div.seed,
+        "return_corr": _json_num(div.return_corr),
+        "mean_log_basis": _json_num(div.mean_log_basis),
+        "mean_annualized_basis": _json_num(div.mean_annualized_basis),
+        "adjustment": cc.adjustment,
+        "price_field": cc.price_field,
+        "n_rolls": len(cc.rolls),
+        "quality": {
+            "level": dq.level.value,
+            "flags": list(dq.flags),
+        },
+        "warnings": list(div.warnings),
+    }
+
+    if args.format == "json":
+        print(json.dumps(payload, indent=2, ensure_ascii=False, allow_nan=False))
+        return 0
+
+    print(f"VİOP Spot-Futures Divergence : {div.underlying} (N={div.n}, {div.start} .. {div.end})")
+    print(
+        f"Hurst (DFA-1*)               : H*_spot={_fmt_num(div.h_spot, '.4f')} | "
+        f"H*_fut={_fmt_num(div.h_futures, '.4f')} | Delta H*={_fmt_num(div.delta_h, '+.4f')}"
+    )
+    print(
+        f"Paired Block Bootstrap       : 95% CI=[{_fmt_num(div.ci_low, '+.4f')}, "
+        f"{_fmt_num(div.ci_high, '+.4f')}] | p={_fmt_num(div.p_value, '.4f')} "
+        f"(L={div.block_length}, B={div.n_boot}, seed={div.seed})"
+    )
+    print(
+        f"Correlation & Raw Basis      : corr={_fmt_num(div.return_corr, '.4f')} | "
+        f"mean_log_basis={_fmt_num(div.mean_log_basis, '+.4f')} | "
+        f"mean_ann_basis={_fmt_num(div.mean_annualized_basis, '+.2%')}"
+    )
+    dq_flags_str = ", ".join(dq.flags) if dq.flags else "none"
+    print(
+        f"Futures Roll / DQ            : adjust={cc.adjustment}, field={cc.price_field}, "
+        f"rolls={len(cc.rolls)}, DQ={dq.level.value.upper()} (flags={dq_flags_str})"
+    )
+    if div.warnings:
+        print(f"Warnings                     : {', '.join(div.warnings)}")
     return 0
 
 
@@ -582,15 +905,137 @@ def build_parser() -> argparse.ArgumentParser:
     p_est.add_argument("--null", choices=["wild", "gaussian"], default="wild")
     p_est.add_argument("--n-boot", type=int, default=299)
     p_est.add_argument("--force", action="store_true", help="Allow N < 128 with low_precision flag")
+    p_est.add_argument(
+        "--diagnostics",
+        action="store_true",
+        help="Include Lo modified R/S, GPH, and Local Whittle long-memory diagnostics",
+    )
     p_est.add_argument("--format", choices=["table", "json"], default="table")
     p_est.set_defaults(func=_cmd_estimate)
 
     # validate
     p_val = sub.add_parser("validate", help="Run synthetic Monte Carlo validation benchmark suite")
+    p_val.add_argument(
+        "--suite",
+        choices=["core", "memory"],
+        default="core",
+        help="Validation suite: core (default, 8 scenarios) or memory (Lo R/S + GPH + LW)",
+    )
     p_val.add_argument("--n", type=int, default=250, help="Sample size N (default: 250)")
     p_val.add_argument("--m", type=int, default=500, help="Monte Carlo paths M (default: 500)")
     p_val.add_argument("--quick", action="store_true", help="Fast CI mode (M=200)")
     p_val.set_defaults(func=_cmd_validate)
+
+    # viop
+    p_viop = sub.add_parser(
+        "viop", help="VİOP single-stock futures continuous-contract roll and spot-futures divergence"
+    )
+    viop_sub = p_viop.add_subparsers(dest="viop_command", required=True)
+
+    p_vroll = viop_sub.add_parser(
+        "roll", help="Build a back-adjusted continuous contract from VİOP contract CSVs"
+    )
+    p_vroll.add_argument(
+        "--contracts", required=True, help="Path to multi-contract CSV file or directory of CSVs"
+    )
+    p_vroll.add_argument("--underlying", default=None, help="Optional underlying filter (e.g. THYAO)")
+    p_vroll.add_argument(
+        "--rule",
+        choices=["days_before_expiry", "volume_oi_crossover"],
+        default="days_before_expiry",
+        help="Roll trigger rule (default: days_before_expiry)",
+    )
+    p_vroll.add_argument(
+        "--roll-days",
+        type=int,
+        default=2,
+        help="Trading days before expiry to roll (also crossover deadline, default: 2)",
+    )
+    p_vroll.add_argument(
+        "--crossover-metric",
+        choices=["volume", "open_interest", "either"],
+        default="either",
+        help="Liquidity metric for volume_oi_crossover rule (default: either)",
+    )
+    p_vroll.add_argument(
+        "--adjust",
+        choices=["ratio", "difference", "none"],
+        default="ratio",
+        help="Back-adjustment method (default: ratio)",
+    )
+    p_vroll.add_argument(
+        "--price-field",
+        choices=["Settlement", "Close"],
+        default="Settlement",
+        help="Contract price column to roll (default: Settlement)",
+    )
+    p_vroll.add_argument("--out", default=None, help="Optional output CSV path for continuous series")
+    p_vroll.add_argument("--format", choices=["table", "json"], default="table")
+    p_vroll.set_defaults(func=_cmd_viop_roll)
+
+    p_vdiv = viop_sub.add_parser(
+        "divergence",
+        help="Estimate spot-vs-futures Hurst divergence with paired circular block bootstrap",
+    )
+    p_vdiv.add_argument("--spot", required=True, help="Path to spot CSV (with Date and price columns)")
+    p_vdiv.add_argument(
+        "--futures", required=True, help="Path to VİOP contracts CSV file or directory of CSVs"
+    )
+    p_vdiv.add_argument(
+        "--spot-column", default="Close", help="Spot price column for log-returns (default: Close)"
+    )
+    p_vdiv.add_argument(
+        "--spot-raw-column",
+        default=None,
+        help="Optional unadjusted spot price column for raw basis computation",
+    )
+    p_vdiv.add_argument("--underlying", default=None, help="Optional underlying filter (e.g. THYAO)")
+    p_vdiv.add_argument(
+        "--rule",
+        choices=["days_before_expiry", "volume_oi_crossover"],
+        default="days_before_expiry",
+        help="Roll trigger rule (default: days_before_expiry)",
+    )
+    p_vdiv.add_argument(
+        "--roll-days",
+        type=int,
+        default=2,
+        help="Trading days before expiry to roll (also crossover deadline, default: 2)",
+    )
+    p_vdiv.add_argument(
+        "--crossover-metric",
+        choices=["volume", "open_interest", "either"],
+        default="either",
+        help="Liquidity metric for volume_oi_crossover rule (default: either)",
+    )
+    p_vdiv.add_argument(
+        "--adjust",
+        choices=["ratio", "difference", "none"],
+        default="ratio",
+        help="Back-adjustment method (default: ratio)",
+    )
+    p_vdiv.add_argument(
+        "--price-field",
+        choices=["Settlement", "Close"],
+        default="Settlement",
+        help="Contract price column to roll (default: Settlement)",
+    )
+    p_vdiv.add_argument("--window", type=int, default=None, help="Use only trailing N aligned returns")
+    p_vdiv.add_argument(
+        "--n-boot",
+        type=int,
+        default=999,
+        help="Paired circular block bootstrap resamples (default: 999)",
+    )
+    p_vdiv.add_argument(
+        "--block-length",
+        type=int,
+        default=None,
+        help="Bootstrap block length L (default: ceil(sqrt(N)))",
+    )
+    p_vdiv.add_argument("--seed", type=int, default=42, help="Random seed (default: 42)")
+    p_vdiv.add_argument("--format", choices=["table", "json"], default="table")
+    p_vdiv.set_defaults(func=_cmd_viop_divergence)
 
     # universe
     p_uni = sub.add_parser(
