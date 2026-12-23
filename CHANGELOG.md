@@ -4,6 +4,8 @@ All notable changes to `bist-hurst-regime` are documented in this file.
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-23
+
 ### Fixed
 - **#7 — Live Yahoo data came back empty when Yahoo held the first request of a session for ~20 s:** raised the `YahooDataProvider` defaults to `timeout=30.0` and `chunk_deadline=90.0` (previously 5 s and 30 s), and `batch_size=120` (previously 20) so XU100 pays that wait once instead of six times. During a real outage a scan now takes longer to give up; `CANCEL` still takes effect within 1 s.
 - **#8 — HTTP 429 was reported as "no data":** `yf.download` only logs rate limits, so they are now detected and raised as `ProviderRateLimitedError` without retrying. Symbols that did arrive are kept.

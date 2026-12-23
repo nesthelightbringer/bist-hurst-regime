@@ -55,7 +55,7 @@ pip install -e ".[all]"
 Or install directly from a release tag:
 
 ```bash
-pip install "bist-hurst-regime[all] @ git+https://github.com/nesthelightbringer/bist-hurst-regime@v0.2.0"
+pip install "bist-hurst-regime[all] @ git+https://github.com/nesthelightbringer/bist-hurst-regime@v0.2.1"
 ```
 
 Optional extras:
