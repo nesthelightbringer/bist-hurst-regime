@@ -295,6 +295,21 @@ class RegimeScanner:
             return CachedDataProvider(base, cache=self._cache)
         return base
 
+    @staticmethod
+    def _drop_outdated(
+        provider: DataProvider,
+        bars: dict[str, Bars],
+        interval: str,
+    ) -> tuple[dict[str, Bars], frozenset[str]]:
+        """Remove cached bars that may miss the last closed session after a failed refresh."""
+        outdated: frozenset[str] = getattr(provider, "last_outdated", frozenset())
+        if outdated and not (bars.keys() - outdated):
+            raise ProviderUnavailableError(
+                f"Could not refresh {interval} market data and the cached bars are out of date. "
+                "Try again later, or pass allow_stale=True (--allow-stale in CLI) to use them."
+            )
+        return {s: b for s, b in bars.items() if s not in outdated}, outdated
+
     def run(
         self,
         config: ScanConfig | None = None,
@@ -382,6 +397,7 @@ class RegimeScanner:
             return _hook
 
         bars_by_interval: dict[str, dict[str, Bars]] = {}
+        outdated_by_interval: dict[str, frozenset[str]] = {}
         for iv in needed_intervals:
             if progress_cb is not None:
                 progress_cb(done_units, total_units, f"fetch:{iv}")
@@ -389,6 +405,15 @@ class RegimeScanner:
             with fetch_hook(_make_fetch_hook(iv)):
                 bars_by_interval[iv] = provider.fetch_batch(fetch_syms, interval=iv, start=start_str)
             warnings_all.extend(getattr(provider, "last_warnings", ()))
+            if not cfg.allow_stale:
+                bars_by_interval[iv], outdated = self._drop_outdated(
+                    provider, bars_by_interval[iv], iv
+                )
+                outdated_by_interval[iv] = outdated
+                if outdated:
+                    warnings_all.append(
+                        f"stale_excluded:{iv}: {len(outdated)} outdated symbol(s) left out"
+                    )
 
         if symbols and not any(
             (b := iv_map.get(sym)) is not None and not b.df.empty
@@ -414,7 +439,8 @@ class RegimeScanner:
             for sym in symbols:
                 bars = iv_map.get(sym)
                 if bars is None or bars.df.empty:
-                    skipped.append((sym, spec.label, "no_data"))
+                    is_outdated = sym in outdated_by_interval.get(spec.base_interval, frozenset())
+                    skipped.append((sym, spec.label, "stale_data" if is_outdated else "no_data"))
                 else:
                     sig, _, _, skip_reason = self._evaluate_single(
                         sym=sym,
@@ -519,6 +545,9 @@ class RegimeScanner:
             start_str = self._default_start_for_interval(iv, ref_now, long_history=True)
             bars_by_iv[iv] = provider.fetch_batch([sym, BENCHMARK_SYMBOL], interval=iv, start=start_str)
             warnings_all.extend(getattr(provider, "last_warnings", ()))
+            # offline=True is an explicit request for cached bars
+            if not (cfg.allow_stale or offline):
+                bars_by_iv[iv], _ = self._drop_outdated(provider, bars_by_iv[iv], iv)
 
         has_sym_bars = any(
             (b := iv_map.get(sym)) is not None and not b.df.empty

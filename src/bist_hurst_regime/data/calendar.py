@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import cast
 from zoneinfo import ZoneInfo
 
@@ -20,6 +20,15 @@ def now_istanbul(now: datetime | None = None) -> datetime:
     if now.tzinfo is None:
         return now.replace(tzinfo=BIST_TZ)
     return now.astimezone(BIST_TZ)
+
+
+def last_closed_session_date(now: datetime | None = None) -> date:
+    """Return the latest weekday whose BIST session has closed (holidays are not modelled)."""
+    ref = now_istanbul(now)
+    day = ref.date() if ref.time() >= BIST_CLOSE_CUTOFF else ref.date() - timedelta(days=1)
+    while day.weekday() >= 5:
+        day -= timedelta(days=1)
+    return day
 
 
 def normalize_datetime_index(df: pd.DataFrame) -> pd.DataFrame:

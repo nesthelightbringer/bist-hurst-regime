@@ -151,6 +151,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         use_cache=not args.no_cache,
         save_history=not args.no_save,
         auto_update_universe=not args.no_universe_update,
+        allow_stale=args.allow_stale,
     )
     scanner = RegimeScanner()
     result = scanner.run(cfg)
@@ -182,6 +183,7 @@ def _cmd_ticker(args: argparse.Namespace) -> int:
         allow_experimental=args.experimental,
         use_cache=not args.no_cache,
         save_history=False,
+        allow_stale=args.allow_stale,
     )
     scanner = RegimeScanner()
     profile = scanner.analyze_ticker(args.symbol, timeframes=tfs, config=cfg)
@@ -216,7 +218,7 @@ def _cmd_ticker(args: argparse.Namespace) -> int:
         signals=profile.signals,
         transitions=(),
         skipped=(),
-        warnings=(),
+        warnings=profile.warnings,
     )
     _print_scan_table(fake_scan)
 
@@ -878,6 +880,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Disable automatic BIST universe refresh before scanning",
     )
+    p_scan.add_argument(
+        "--allow-stale",
+        action="store_true",
+        help="Use out-of-date cached bars when market data cannot be refreshed",
+    )
     p_scan.add_argument("--format", choices=["table", "json", "csv"], default="table")
     p_scan.add_argument("--out", default=None, help="Optional output file path (.csv or .json)")
     p_scan.set_defaults(func=_cmd_scan)
@@ -891,6 +898,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_tk.add_argument("--n-boot", type=int, default=299)
     p_tk.add_argument("--experimental", action="store_true", help="Allow experimental 1H timeframe")
     p_tk.add_argument("--no-cache", action="store_true")
+    p_tk.add_argument(
+        "--allow-stale",
+        action="store_true",
+        help="Use out-of-date cached bars when market data cannot be refreshed",
+    )
     p_tk.add_argument("--history", action="store_true", help="Print recent rolling H* history")
     p_tk.add_argument("--history-bars", type=int, default=15, help="Number of trailing history bars")
     p_tk.add_argument("--format", choices=["table", "json"], default="table")

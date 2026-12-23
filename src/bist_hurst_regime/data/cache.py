@@ -15,7 +15,13 @@ import numpy as np
 import pandas as pd
 from platformdirs import user_cache_dir
 
-from .calendar import BIST_CLOSE_CUTOFF, BIST_TZ, normalize_datetime_index, now_istanbul
+from .calendar import (
+    BIST_CLOSE_CUTOFF,
+    BIST_TZ,
+    last_closed_session_date,
+    normalize_datetime_index,
+    now_istanbul,
+)
 from .fetch_control import checkpoint
 from .provider import Bars, DataProvider, ProviderUnavailableError, normalize_bist_symbol
 
@@ -161,6 +167,8 @@ class CachedDataProvider:
         self.overlap_days = overlap_days
         self.splice_tolerance = splice_tolerance
         self.last_warnings: tuple[str, ...] = ()
+        # Symbols served from cache although they may miss the last closed session
+        self.last_outdated: frozenset[str] = frozenset()
 
     def fetch_batch(
         self,
@@ -172,6 +180,7 @@ class CachedDataProvider:
         now: datetime | None = None,
     ) -> dict[str, Bars]:
         self.last_warnings = ()
+        self.last_outdated = frozenset()
         norm_syms = list(dict.fromkeys(normalize_bist_symbol(s) for s in symbols))
         if not norm_syms:
             return {}
@@ -340,6 +349,13 @@ class CachedDataProvider:
         if outage_exc is not None and not results:
             raise outage_exc
 
+        self.last_outdated = frozenset(
+            sym
+            for sym in stale_syms
+            if sym in need_full  # wrong adjustment basis or incomplete history
+            or not (is_daily and self._is_current(results[sym], meta_by_sym[sym], ref_now))
+        )
+
         if stale_syms:
             unique_stale = list(dict.fromkeys(stale_syms))
             preview = ", ".join(unique_stale[:5])
@@ -361,6 +377,15 @@ class CachedDataProvider:
                 )
 
         return results
+
+    @staticmethod
+    def _is_current(cached: Bars, meta: CacheMeta, ref_now: datetime) -> bool:
+        """True if cached daily bars already hold the final bar of the last closed session."""
+        session = last_closed_session_date(ref_now)
+        if cached.df.index[-1].date() < session or meta.fetched_at is None:
+            return False
+        session_close = datetime.combine(session, BIST_CLOSE_CUTOFF, tzinfo=BIST_TZ)
+        return now_istanbul(meta.fetched_at) >= session_close
 
     @staticmethod
     def _splice_full_start(

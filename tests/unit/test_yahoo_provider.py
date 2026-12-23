@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import sys
 import threading
 import time
@@ -13,7 +14,7 @@ import pandas as pd
 import pytest
 
 from bist_hurst_regime.data.fetch_control import fetch_hook
-from bist_hurst_regime.data.provider import ProviderUnavailableError
+from bist_hurst_regime.data.provider import ProviderRateLimitedError, ProviderUnavailableError
 from bist_hurst_regime.data.yahoo import CircuitBreaker, YahooDataProvider
 
 
@@ -63,10 +64,10 @@ def test_timeout_is_forwarded(monkeypatch: pytest.MonkeyPatch) -> None:
     assert captured[0]["timeout"] == 7.5
 
     default_prov = YahooDataProvider(breaker=CircuitBreaker())
-    assert default_prov.timeout == 5.0
-    assert default_prov.batch_size == 20
+    assert default_prov.timeout == 30.0
+    assert default_prov.batch_size == 120
     assert default_prov.max_retries == 2
-    assert default_prov.chunk_deadline == 30.0
+    assert default_prov.chunk_deadline == 90.0
 
 
 def test_slow_empty_trips_without_retry(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -363,3 +364,43 @@ def test_downloads_never_overlap_after_abandonment(monkeypatch: pytest.MonkeyPat
         if releaser is not None:
             releaser.join(timeout=2.0)
         assert first_exited.wait(timeout=2.0)
+
+
+def _log_yf_429() -> None:
+    logging.getLogger("yfinance").error("['X.IS']: Too Many Requests. Rate limited. Try after a while.")
+
+
+def test_rate_limit_is_reported_and_not_retried(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = 0
+
+    def limited_download(**kwargs: Any) -> pd.DataFrame:
+        nonlocal calls
+        calls += 1
+        _log_yf_429()
+        return pd.DataFrame()
+
+    _install_fake_yf(monkeypatch, limited_download)
+    breaker = CircuitBreaker()
+    prov = YahooDataProvider(max_retries=3, backoff_base=0.01, breaker=breaker)
+
+    with pytest.raises(ProviderRateLimitedError, match="429"):
+        prov.fetch_batch(["THYAO"], interval="1d", start="2025-01-01")
+    assert calls == 1
+    assert breaker.is_open()
+
+
+def test_partial_rate_limit_keeps_data_and_stops_requests(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = 0
+
+    def partly_limited_download(**kwargs: Any) -> pd.DataFrame:
+        nonlocal calls
+        calls += 1
+        _log_yf_429()
+        return _make_multi_df(list(kwargs["tickers"])[:1])
+
+    _install_fake_yf(monkeypatch, partly_limited_download)
+    prov = YahooDataProvider(batch_size=2, batch_sleep=0.0, breaker=CircuitBreaker())
+
+    res = prov.fetch_batch(["THYAO", "GARAN", "ASELS", "AKBNK"], interval="1d", start="2025-01-01")
+    assert set(res) == {"THYAO"}
+    assert calls == 1

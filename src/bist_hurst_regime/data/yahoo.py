@@ -26,6 +26,7 @@ from .calendar import normalize_datetime_index
 from .fetch_control import checkpoint, interruptible_sleep
 from .provider import (
     Bars,
+    ProviderRateLimitedError,
     ProviderUnavailableError,
     assert_no_cloned_series,
     normalize_bist_symbol,
@@ -37,6 +38,18 @@ logger = logging.getLogger("bist_hurst_regime.data.yahoo")
 _T = TypeVar("_T")
 
 _YF_LANE = ThreadPoolExecutor(max_workers=1, thread_name_prefix="bhr-yf")
+
+
+class _RateLimitWatcher(logging.Handler):
+    """Detect HTTP 429 failures, which ``yf.download`` only logs and never raises."""
+
+    def __init__(self) -> None:
+        super().__init__(level=logging.ERROR)
+        self.hit = False
+
+    def emit(self, record: logging.LogRecord) -> None:
+        if "too many requests" in record.getMessage().lower():
+            self.hit = True
 
 
 class CircuitBreaker:
@@ -82,12 +95,14 @@ class YahooDataProvider:
     def __init__(
         self,
         *,
-        batch_size: int = 20,
+        # The hold is per download call, so fetch all of XU100 in one call
+        batch_size: int = 120,
         max_retries: int = 2,
         backoff_base: float = 1.5,
         batch_sleep: float = 0.5,
-        timeout: float = 5.0,
-        chunk_deadline: float = 30.0,
+        # Yahoo can hold the first request of a session for ~20 s before answering
+        timeout: float = 30.0,
+        chunk_deadline: float = 90.0,
         breaker: CircuitBreaker | None = None,
     ) -> None:
         self.batch_size = batch_size
@@ -204,8 +219,13 @@ class YahooDataProvider:
 
         for attempt in range(attempts):
             t0 = time.monotonic()
+            watcher = _RateLimitWatcher()
 
-            def _call() -> tuple[pd.DataFrame | None, Exception | None]:
+            def _call(
+                watcher: _RateLimitWatcher = watcher,
+            ) -> tuple[pd.DataFrame | None, Exception | None]:
+                yf_logger = logging.getLogger("yfinance")
+                yf_logger.addHandler(watcher)
                 try:
                     with warnings.catch_warnings():
                         warnings.simplefilter("ignore")
@@ -223,6 +243,8 @@ class YahooDataProvider:
                     return raw, None
                 except Exception as err:
                     return None, err
+                finally:
+                    yf_logger.removeHandler(watcher)
 
             try:
                 df, exc = self._run_in_lane(_call)
@@ -231,8 +253,17 @@ class YahooDataProvider:
                 raise
 
             elapsed = time.monotonic() - t0
+            rate_limited = watcher.hit or "too many requests" in str(exc).lower()
+            if rate_limited:
+                # Never retry into a rate limit; keep whatever symbols did arrive.
+                self.breaker.trip()
             if exc is None and df is not None and not df.empty and not df.dropna(how="all").empty:
                 return df
+
+            if rate_limited:
+                raise ProviderRateLimitedError(
+                    "Yahoo rate limit (HTTP 429): too many requests, try again later"
+                )
 
             last_exc = exc
             if exc is not None:

@@ -18,6 +18,10 @@ class ProviderUnavailableError(RuntimeError):
     """Raised when an upstream market data provider is unreachable or tripped."""
 
 
+class ProviderRateLimitedError(ProviderUnavailableError):
+    """Raised when an upstream market data provider rejects requests with HTTP 429."""
+
+
 @dataclass(frozen=True)
 class Bars:
     """Normalized OHLCV bar container for a single symbol and base interval."""
